@@ -1,0 +1,15 @@
+# Scout's edge: the only server the One team runs for hosted Scout.
+# It signs people in with the One team's Scout Connect app and passes their calls to One.
+# It stores nothing: no database, no logs of request or response bodies.
+name = "scout-edge"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+# Account: set CLOUDFLARE_ACCOUNT_ID in your shell (or pick one when wrangler asks).
+# Secrets (wrangler secret put): ONE_CLIENT_ID, ONE_CLIENT_SECRET, ONE_CONNECT_KEY, SESSION_SECRET
+# Optional var: ONE_PERMISSION_SET

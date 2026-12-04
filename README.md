@@ -1,0 +1,83 @@
+# Scout
+
+Find companies that fit, the people who own the problem, and emails you can trust.
+Every call runs on **your own** accounts through One Connect, read only, and your own
+Claude Code, Codex or Gemini CLI subscription does the reading, with every tool turned off.
+Leads stay on your computer in `~/.scout`.
+
+Two ways to run it:
+
+- **Hosted (no setup):** `npx @krishp/scout`. Signs in through the One team's Scout Connect app,
+  via Scout's edge (`edge/`). See [Hosted Scout](#hosted-scout).
+- **Fork it:** run this repo with your own Connect app. See [Run it](#run-it).
+
+## Run it
+
+```bash
+pnpm install
+pnpm dev            # server on :52390, app on http://localhost:5690
+```
+
+Then open http://localhost:5690 and press **Open Scout**:
+
+1. **Create my Connect app.** Runs `one connect create` on `one.connect.ts` (Exa, Firecrawl,
+   Apollo, Hunter, ZeroBounce, all read only). Approve it in the browser; the CLI writes the
+   app's ids to `.env`.
+2. **Paste the client secret and the Connect key** shown once on that page. They go to your
+   macOS Keychain, never to a file.
+3. **Continue with One.** Connect your apps on One's page and you are in.
+
+Needs: Node 22.12+, pnpm, the One CLI logged in (`npm i -g @withone/cli && one login`),
+and one of Claude Code (`claude`), Codex (`codex login`) or Gemini CLI (`gemini`) signed in.
+
+## How a run works
+
+| Step | Uses the first connected app of | What it does |
+|---|---|---|
+| Find companies | Exa, Firecrawl | Searches by meaning; Exa adds HQ, size and funding |
+| Read their sites | Firecrawl | Home page, the page the hunt cares about most, and the privacy page when the provider is still unnamed |
+| Judge | your Claude Code, Codex or Gemini (no tools) | Checks each rule, the hunt's provider question and extra columns, each with an exact quote and the page URL |
+| Find people and emails | Apollo, Hunter | Only when you press **Find people** |
+| Check emails | ZeroBounce, Hunter | Every email the source did not already verify |
+
+If an app refuses for a lasting reason (no API on your plan, out of credits, outside your
+grant), Scout sets it aside for the run and uses the next one. Every call is on the
+**Activity** screen.
+
+## Where things live
+
+- `one.connect.ts`: what the Connect app asks for. Change the list (or use `ask: "everything"`) and run setup again.
+- `server/src/engine/apps.ts`: one adapter per app, grouped by job. Adding an app is one adapter.
+- `server/src/engine/prompts.ts`: the prompts your AI answers (draft a hunt, judge a company).
+- `server/src/claude.ts`: the three AI engines and how each runs with its tools turned off.
+- `~/.scout/db`: your Postgres, started on demand. `SCOUT_DATABASE_URL` points Scout at another one.
+
+`SCOUT_TRANSPORT=cli pnpm dev:server` runs every call through your logged-in One CLI instead
+of a Connect grant. It is for developing Scout before a Connect app exists.
+
+## Hosted Scout
+
+```
+npx @krishp/scout  →  Scout + its own Postgres on your computer (~/.scout), opens localhost:52390
+   Continue with One  →  edge /authorize  →  One's consent page (the Scout Connect app)
+   edge /callback     →  swaps the code for your permanent cu_ id, signs a session for your computer
+   every call         →  edge /call adds the Connect key + your cu_ id and passes it to One
+```
+
+- `edge/`: a Cloudflare Worker. It holds the Scout Connect app's client secret and Connect key
+  as Worker secrets and stores nothing (no database, no request or response logs).
+- `pkg/`: the npm package (prebuilt UI + one-file server + launcher). Build with
+  `SCOUT_EDGE_URL=https://<your edge>.workers.dev node scripts/pack.mjs`, then `npm publish` from `pkg/`.
+- `site/`: the public landing page (static files only). `pnpm deploy:site`.
+
+Deploying your own edge:
+
+```bash
+cd edge
+export CLOUDFLARE_ACCOUNT_ID=<your account>
+npx wrangler deploy
+echo '{"ONE_CLIENT_ID":"…","ONE_CLIENT_SECRET":"…","ONE_CONNECT_KEY":"…","ONE_PERMISSION_SET":"…","SESSION_SECRET":"<32+ random bytes>"}' | npx wrangler secret bulk
+```
+
+Add `https://<your edge>/callback` to `redirectUris` in `one.connect.ts` and run `one connect create`.
+Never commit these values: secrets live only in Cloudflare (edge) and your Keychain (forks).

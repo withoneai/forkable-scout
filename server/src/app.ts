@@ -1,0 +1,379 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { checkConnectField, CONNECT_FIELDS, type ConnectFieldName } from "./connect-fields.js";
+import { creator, isConfigured, missing, profileOf, reloadConnect, resolved, store } from "./connect.js";
+import type { ConnectName } from "./connect-store.js";
+import { ENGINES, aiStatus, askJson, claudeHealth, setEngine, type EngineId } from "./claude.js";
+import { EDGE_URL, PORT, ROOT, TRANSPORT, UI_URL, connectEnv, localRedirectUri } from "./config.js";
+import { one, q } from "./db.js";
+import { connections, edge, getOneConnect, titleOf } from "./one.js";
+import { benchedReason, clearBench, JOB_LABELS, JOBS, type Job } from "./engine/apps.js";
+import { DRAFT_SYSTEM, draftUser, type Draft } from "./engine/prompts.js";
+import { findPeopleFor, newId, startRun, stopRun, stageOf } from "./engine/run.js";
+
+type Env = { Variables: { sid: string } };
+export const app = new Hono<Env>();
+const SID = "scout_sid";
+
+app.onError((err, c) => {
+  const status = (err as { status?: number }).status ?? 500;
+  return c.json({ error: { message: err.message } }, status as 400);
+});
+const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+app.use("/api/*", async (c, next) => {
+  let sid = getCookie(c, SID);
+  if (!sid || !/^[A-Za-z0-9_-]{16,80}$/.test(sid)) {
+    sid = newId("sid").replace("sid_", "s") + newId("x").slice(2);
+    setCookie(c, SID, sid, { httpOnly: true, sameSite: "Lax", path: "/", maxAge: 400 * 86400 });
+  }
+  c.set("sid", sid);
+  await next();
+});
+
+/** This browser's user, created on first need. */
+async function userFor(c: Context<Env>): Promise<string> {
+  const sid = c.get("sid");
+  const row = await one<{ user_id: string }>("select user_id from sessions where sid = $1", [sid]);
+  if (row) return row.user_id;
+  const id = TRANSPORT === "cli" ? "usr_local" : newId("usr");
+  await q("insert into users (id) values ($1) on conflict do nothing", [id]);
+  await q("insert into sessions (sid, user_id) values ($1,$2) on conflict (sid) do update set user_id = excluded.user_id", [sid, id]);
+  return id;
+}
+
+async function signedIn(c: Context<Env>): Promise<string | null> {
+  const uid = await userFor(c);
+  if (TRANSPORT === "cli") return uid;
+  const cu = await one("select 1 from connect_users where user_id = $1", [uid]);
+  return cu ? uid : null;
+}
+async function requireUser(c: Context<Env>): Promise<string> {
+  const u = await signedIn(c);
+  if (!u) throw fail(401, "Sign in with One first.");
+  return u;
+}
+
+const LOCAL = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+function localOnly(c: Context<Env>) {
+  const host = (c.req.header("host") ?? "").replace(/:\d+$/, "");
+  if (!LOCAL.has(host)) throw fail(403, "Setup answers only on this computer.");
+}
+
+// ---------- health and me ----------
+
+app.get("/api/health", (c) => c.json({ ok: true }));
+
+app.get("/api/me", async (c) => {
+  const uid = await signedIn(c);
+  const user = uid ? await one<{ id: string; name: string | null; email: string | null; avatar_url: string | null }>("select id, name, email, avatar_url from users where id = $1", [uid]) : null;
+  return c.json({
+    signedIn: !!uid,
+    user: user ? { name: user.name ?? (TRANSPORT === "cli" ? "You" : null), email: user.email, avatarUrl: user.avatar_url } : null,
+    connect: { configured: isConfigured() || TRANSPORT !== "connect" },
+    mode: TRANSPORT,
+    claude: claudeHealth().ok,
+    claudeIssue: claudeHealth().issue,
+    ai: { id: claudeHealth().id, name: claudeHealth().name },
+  });
+});
+
+// ---------- your AI: Claude Code, Codex or Gemini CLI, on this computer ----------
+
+app.get("/api/ai", (c) => c.json(aiStatus()));
+app.post("/api/ai", async (c) => {
+  localOnly(c);
+  const { engine } = (await c.req.json()) as { engine?: string };
+  if (!engine || !(engine in ENGINES)) throw fail(400, "Pick Claude Code, Codex or Gemini CLI.");
+  setEngine(engine as EngineId);
+  return c.json(aiStatus());
+});
+
+app.post("/api/signout", async (c) => {
+  const uid = await userFor(c);
+  await q("delete from connect_users where user_id = $1", [uid]);
+  deleteCookie(c, SID, { path: "/" });
+  return c.json({ ok: true });
+});
+
+// ---------- Connect setup (local only) ----------
+
+function setupStatus() {
+  const stored = store.status();
+  const env = connectEnv();
+  const cr = creator.get();
+  return {
+    configured: isConfigured(),
+    hasApp: !!resolved.ONE_CLIENT_ID,
+    redirectUri: resolved.ONE_REDIRECT_URI ?? localRedirectUri(),
+    storage: store.preferred,
+    missing: missing(),
+    fields: CONNECT_FIELDS.map((f) => {
+      const inEnv = env[f.name as keyof typeof env];
+      const e = stored[f.name as ConnectName];
+      return { name: f.name, label: f.label, secret: f.secret, required: f.required, where: f.where, placeholder: f.placeholder,
+        saved: !!(inEnv || e), from: inEnv ? "env" : e?.where ?? null, last4: inEnv ? String(inEnv).slice(-4) : e?.hint ?? null };
+    }),
+    create: {
+      state: cr.phase === "idle" ? "idle" : cr.phase === "done" ? "approved" : cr.phase === "failed" ? "failed" : "waiting",
+      approvalUrl: cr.link, message: cr.error?.message ?? (cr.phase === "done" ? "Approved. Paste the client secret and the Connect key from that page." : null),
+      outcome: cr.outcome,
+    },
+  };
+}
+
+app.get("/api/setup/connect", async (c) => { localOnly(c); await reloadConnect(); return c.json(setupStatus()); });
+
+app.post("/api/setup/connect", async (c) => {
+  localOnly(c);
+  const body = (await c.req.json().catch(() => ({}))) as Partial<Record<ConnectFieldName, string>>;
+  const values: Partial<Record<ConnectName, string>> = {};
+  const errors: Record<string, string> = {};
+  for (const f of CONNECT_FIELDS) {
+    const raw = body[f.name];
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    const chk = checkConnectField(f.name, raw);
+    if (!chk.ok) errors[f.name] = chk.message;
+    else values[f.name] = raw.trim();
+  }
+  if (Object.keys(errors).length) return c.json({ error: { message: "Some values are not in the right format.", fields: errors } }, 400);
+  if (!Object.keys(values).length) throw fail(400, "Nothing to save.");
+  await store.set({ ...values, ONE_REDIRECT_URI: resolved.ONE_REDIRECT_URI ?? localRedirectUri() });
+  await reloadConnect();
+  return c.json(setupStatus());
+});
+
+app.post("/api/setup/connect/create", async (c) => { localOnly(c); await creator.start(); return c.json(setupStatus()); });
+app.get("/api/setup/connect/create", async (c) => { localOnly(c); await reloadConnect(); return c.json(setupStatus()); });
+app.delete("/api/setup/connect/create", (c) => { localOnly(c); creator.cancel(); return c.json(setupStatus()); });
+app.delete("/api/setup/connect/:name", async (c) => {
+  localOnly(c);
+  const f = CONNECT_FIELDS.find((x) => x.name === c.req.param("name"));
+  if (!f) throw fail(400, "Not a Connect setting.");
+  await store.remove([f.name]);
+  await reloadConnect();
+  return c.json(setupStatus());
+});
+
+// ---------- Sign in with One ----------
+
+app.get("/api/one/authorize", async (c) => {
+  if (TRANSPORT === "hosted") {
+    await userFor(c);
+    const nonce = newId("n");
+    setCookie(c, "scout_nonce", nonce, { httpOnly: true, sameSite: "Lax", path: "/", maxAge: 900 });
+    const back = `http://localhost:${PORT}/api/one/hosted`;
+    return c.redirect(`${EDGE_URL}/authorize?back=${encodeURIComponent(back)}&nonce=${encodeURIComponent(nonce)}`, 302);
+  }
+  const oc = getOneConnect();
+  if (!oc) return c.redirect(`${UI_URL}/setup/connect`, 302);
+  await userFor(c);
+  const r = await oc.startAuthorization({ returnTo: "/app" });
+  setCookie(c, r.cookie.name, r.cookie.value, { httpOnly: true, secure: r.cookie.options.secure, sameSite: "Lax", maxAge: r.cookie.options.maxAge, path: r.cookie.options.path });
+  return c.redirect(r.redirectUrl, 302);
+});
+
+app.get("/api/one/callback", async (c) => {
+  const oc = getOneConnect();
+  if (!oc) return c.redirect(`${UI_URL}/start?one_connect=error`, 302);
+  const uid = await userFor(c);
+  const result = await oc.completeAuthorization({ userId: uid, url: c.req.url, getCookie: (n) => getCookie(c, n) });
+  if (result.clearCookieName) deleteCookie(c, result.clearCookieName, { path: "/" });
+  if (result.outcome === "connected") {
+    clearBench(uid);
+    try {
+      const p = await profileOf(oc, uid);
+      await q("update users set one_user_id = $2, name = coalesce($3, name), email = coalesce($4, email), avatar_url = coalesce($5, avatar_url) where id = $1", [uid, p.oneUserId, p.name, p.email, p.avatar]);
+    } catch { /* the profile is a nicety */ }
+    return c.redirect(`${UI_URL}/app`, 302);
+  }
+  return c.redirect(`${UI_URL}/start?one_connect=${result.outcome}`, 302);
+});
+
+/** Hosted mode: Scout's edge sends the person back here with the session it signed for them. */
+app.get("/api/one/hosted", async (c) => {
+  const uid = await userFor(c);
+  const nonce = getCookie(c, "scout_nonce");
+  deleteCookie(c, "scout_nonce", { path: "/" });
+  const session = c.req.query("session");
+  const err = c.req.query("error");
+  if (err || !session || !nonce || c.req.query("nonce") !== nonce) return c.redirect(`${UI_URL}/start?one_connect=${err === "denied" ? "denied" : "error"}`, 302);
+  await q(`insert into connect_users (user_id, reference, connect_user_id, updated_at) values ($1,$2,null,now())
+           on conflict (user_id) do update set reference = excluded.reference, updated_at = now()`, [uid, `hosted:${session}`]);
+  clearBench(uid);
+  try {
+    const r = await edge(uid, "/me");
+    if (r.ok) {
+      const w = (await r.json()) as { user?: { id?: string; name?: string; email?: string } };
+      await q("update users set one_user_id = coalesce($2, one_user_id), name = coalesce($3, name), email = coalesce($4, email) where id = $1", [uid, w.user?.id ?? null, w.user?.name ?? null, w.user?.email?.toLowerCase() ?? null]);
+    }
+  } catch { /* the profile is a nicety */ }
+  return c.redirect(`${UI_URL}/app`, 302);
+});
+
+// ---------- sources: what is connected, and what Scout uses each for ----------
+
+app.get("/api/sources", async (c) => {
+  const uid = await requireUser(c);
+  const conns = await connections(uid).catch(() => []);
+  const used = (await q<{ key: string; n: string; last: Date }>("select connection_key as key, count(*) n, max(at) last from calls where user_id = $1 group by connection_key", [uid])).rows;
+  const jobs = Object.keys(JOBS) as Job[];
+  const asked = askedApps();
+  return c.json({
+    asked: asked.map((p) => ({ platform: p, title: titleOf(p), connected: conns.some((x) => x.platform === p), jobs: jobs.filter((j) => (JOBS[j] as readonly string[]).includes(p)).map((j) => JOB_LABELS[j]) })),
+    apps: conns.map((x) => ({
+      access: x.access, account: x.account, key4: x.key.slice(-4),
+      platform: x.platform, title: conns.filter((y) => y.platform === x.platform).length > 1 ? `${x.title} · ${x.key.slice(-4)}` : x.title,
+      jobs: jobs.filter((j) => (JOBS[j] as readonly string[]).includes(x.platform)).map((j) => JOB_LABELS[j]),
+      calls: Number(used.find((u) => u.key === x.key)?.n ?? 0), lastUsed: used.find((u) => u.key === x.key)?.last ?? null,
+      paused: benchedReason(uid, x.platform, [x.key]),
+    })),
+    jobs: jobs.map((j) => ({ job: j, label: JOB_LABELS[j], app: (JOBS[j] as readonly string[]).find((p) => conns.some((x) => x.platform === p) && !benchedReason(uid, p)) ?? null, options: [...JOBS[j]].map(titleOf) })),
+    manageUrl: "https://app.withone.ai/connections",
+  });
+});
+
+/** The apps one.connect.ts asks for (empty when it asks for everything). */
+function askedApps(): string[] {
+  try {
+    // Comments may mention other settings (e.g. ask: "everything"); read only the code.
+    const src = readFileSync(resolve(ROOT, "one.connect.ts"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    if (/ask:\s*["']everything["']/.test(src)) return [];
+    const block = src.slice(src.indexOf("ask:"));
+    return [...block.matchAll(/["']?([a-z0-9-]+)["']?\s*:\s*\{\s*access/g)].map((m) => m[1]!);
+  } catch { return []; }
+}
+
+// ---------- hunts ----------
+
+app.post("/api/hunts/draft", async (c) => {
+  await requireUser(c);
+  const { prompt } = (await c.req.json()) as { prompt?: string };
+  if (!prompt?.trim()) throw fail(400, "Say who you want to find.");
+  const d = await askJson<Draft>(DRAFT_SYSTEM, draftUser(prompt.trim()), "sonnet");
+  return c.json({ draft: { ...d, prompt: prompt.trim() } });
+});
+
+app.get("/api/hunts", async (c) => {
+  const uid = await requireUser(c);
+  const rows = (await q(`select h.*, (select count(*) from companies where hunt_id = h.id and status = 'passed') passed,
+    (select count(*) from people where hunt_id = h.id and email is not null) emails from hunts h where user_id = $1 order by created_at desc`, [uid])).rows;
+  return c.json({ hunts: rows });
+});
+
+app.post("/api/hunts", async (c) => {
+  const uid = await requireUser(c);
+  const b = (await c.req.json()) as Partial<Draft> & { maxCompanies?: number; leaveOut?: string[] };
+  if (!b.prompt?.trim()) throw fail(400, "Say who you want to find.");
+  const id = newId("hunt");
+  const arr = (v: unknown) => (Array.isArray(v) ? v.map(String).map((s) => s.trim()).filter(Boolean) : []);
+  const must = arr(b.mustHaves);
+  const labels = arr(b.mustLabels);
+  const provider = b.provider && typeof b.provider.label === "string" && Array.isArray(b.provider.known)
+    ? { label: b.provider.label.slice(0, 40), question: String(b.provider.question ?? "").slice(0, 300),
+        known: b.provider.known.filter((k) => k && typeof k.name === "string").slice(0, 40).map((k) => ({ name: k.name.slice(0, 60), domains: arr(k.domains).map((d) => d.toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "")).filter((d) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)).slice(0, 6) })) }
+    : null;
+  const extract = (Array.isArray(b.extract) ? b.extract : []).filter((e) => e && typeof e.label === "string" && typeof e.question === "string").slice(0, 3).map((e) => ({ label: e.label.slice(0, 40), question: e.question.slice(0, 300) }));
+  await q(`insert into hunts (id, user_id, name, prompt, countries, stages, employees_min, employees_max, must_haves, nice_to_haves, titles, leave_out, queries, max_companies, must_labels, provider, extract, page_hints)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+    [id, uid, (b.name || "New hunt").slice(0, 60), b.prompt.trim(), arr(b.countries), arr(b.stages), b.employeesMin ?? null, b.employeesMax ?? null,
+     must, arr(b.niceToHaves), arr(b.titles), arr(b.leaveOut), arr(b.queries).slice(0, 6), Math.max(5, Math.min(100, b.maxCompanies ?? 25)),
+     must.map((m, i) => labels[i] || m.split(/\s+/).slice(0, 3).join(" ")), provider ? JSON.stringify(provider) : null, JSON.stringify(extract), arr(b.pageHints).map((h) => h.toLowerCase()).slice(0, 4)]);
+  const runId = await startRun(uid, id);
+  return c.json({ id, runId });
+});
+
+app.delete("/api/hunts/:id", async (c) => {
+  const uid = await requireUser(c);
+  await q("delete from hunts where id = $1 and user_id = $2", [c.req.param("id"), uid]);
+  return c.json({ ok: true });
+});
+
+app.post("/api/hunts/:id/run", async (c) => {
+  const uid = await requireUser(c);
+  const h = await one("select id from hunts where id = $1 and user_id = $2", [c.req.param("id"), uid]);
+  if (!h) throw fail(404, "No such hunt.");
+  return c.json({ runId: await startRun(uid, c.req.param("id")) });
+});
+
+app.post("/api/hunts/:id/people", async (c) => {
+  const uid = await requireUser(c);
+  const h = await one("select id from hunts where id = $1 and user_id = $2", [c.req.param("id"), uid]);
+  if (!h) throw fail(404, "No such hunt.");
+  const b = (await c.req.json().catch(() => ({}))) as { companyIds?: string[] };
+  return c.json({ runId: await findPeopleFor(uid, c.req.param("id"), b.companyIds ?? null) });
+});
+
+app.get("/api/runs/latest", async (c) => {
+  const uid = await requireUser(c);
+  const hunt = c.req.query("hunt");
+  const run = await one(`select * from runs where user_id = $1 ${hunt ? "and hunt_id = $2" : ""} order by started_at desc limit 1`, hunt ? [uid, hunt] : [uid]);
+  return c.json({ run });
+});
+app.post("/api/runs/:id/stop", async (c) => { await requireUser(c); stopRun(c.req.param("id")); return c.json({ ok: true }); });
+
+// ---------- companies and people ----------
+
+app.get("/api/companies", async (c) => {
+  const uid = await requireUser(c);
+  const hunt = c.req.query("hunt");
+  const rows = (await q(`select co.*, (select count(*) from people p where p.company_id = co.id) people_count,
+      (select json_agg(json_build_object('name', trim(coalesce(p.first_name,'') || ' ' || coalesce(p.last_name,'')), 'title', p.title) order by p.created_at) from people p where p.company_id = co.id) people
+    from companies co where co.user_id = $1 ${hunt ? "and co.hunt_id = $2" : ""}
+    order by case co.status when 'passed' then 0 when 'unclear' then 1 when 'judging' then 2 when 'reading' then 3 when 'found' then 4 when 'error' then 5 else 6 end, co.fit desc nulls last, co.created_at`, hunt ? [uid, hunt] : [uid])).rows;
+  return c.json({ companies: rows.map((r) => ({ ...r, stage_name: stageOf(r.last_round as string | null) })) });
+});
+
+app.get("/api/companies/:id", async (c) => {
+  const uid = await requireUser(c);
+  const co = await one("select * from companies where id = $1 and user_id = $2", [c.req.param("id"), uid]);
+  if (!co) throw fail(404, "No such company.");
+  const people = (await q("select * from people where company_id = $1 order by created_at", [co.id])).rows;
+  return c.json({ company: { ...co, stage_name: stageOf(co.last_round as string | null) }, people });
+});
+
+app.patch("/api/companies/:id", async (c) => {
+  const uid = await requireUser(c);
+  const b = (await c.req.json()) as { stage?: string };
+  if (b.stage && !["new", "kept", "with_founder", "skipped"].includes(b.stage)) throw fail(400, "Unknown stage.");
+  await q("update companies set stage = coalesce($3, stage), updated_at = now() where id = $1 and user_id = $2", [c.req.param("id"), uid, b.stage ?? null]);
+  return c.json({ ok: true });
+});
+
+app.get("/api/people", async (c) => {
+  const uid = await requireUser(c);
+  const hunt = c.req.query("hunt");
+  const rows = (await q(`select p.*, co.name company_name, co.domain company_domain, co.fit company_fit from people p join companies co on co.id = p.company_id
+    where p.user_id = $1 ${hunt ? "and p.hunt_id = $2" : ""} order by co.fit desc nulls last, p.created_at`, hunt ? [uid, hunt] : [uid])).rows;
+  return c.json({ people: rows });
+});
+
+app.get("/api/calls", async (c) => {
+  const uid = await requireUser(c);
+  const rows = (await q("select * from calls where user_id = $1 order by at desc limit 200", [uid])).rows;
+  return c.json({ calls: rows });
+});
+
+// ---------- the built UI, when it exists (pnpm build; pnpm start) ----------
+
+const MIME: Record<string, string> = {
+  html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", json: "application/json",
+  svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", ico: "image/x-icon",
+  woff: "font/woff", woff2: "font/woff2", txt: "text/plain; charset=utf-8", map: "application/json",
+};
+const DIST = process.env.SCOUT_UI_DIST ?? resolve(ROOT, "ui/dist");
+app.get("*", async (c) => {
+  if (c.req.path.startsWith("/api/")) return c.json({ error: { message: "Not found" } }, 404);
+  if (!existsSync(DIST)) return c.redirect(`${UI_URL}${c.req.path}`, 302);
+  const file = resolve(DIST, `.${c.req.path}`);
+  if (file.startsWith(DIST) && existsSync(file) && !file.endsWith("/")) {
+    try {
+      const type = MIME[file.slice(file.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream";
+      const cache = c.req.path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache";
+      return new Response(readFileSync(file), { headers: { "content-type": type, "cache-control": cache } });
+    } catch { /* directory */ }
+  }
+  return c.html(readFileSync(resolve(DIST, "index.html"), "utf8"));
+});
