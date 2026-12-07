@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AppsDialog, AppStack } from "./AppsDialog";
 import { AiPicker } from "./AiPicker";
+import { ChatDock } from "./ChatDock";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { IconActivity, IconBuildingSkyscraper, IconChevronDown, IconLayoutKanban, IconLogout, IconMoon, IconPlug, IconPlus, IconSun, IconUser } from "@tabler/icons-react";
 import { api, colorFor, type Sources } from "../lib/api";
@@ -29,7 +30,13 @@ export function Logo({ size = 16, color = "var(--font-primary)" }: { size?: numb
 }
 
 export function Shell() {
-  const { me, hunts, huntId, setHuntId, companies, people } = useStore();
+  const { me, hunts, huntId, setHuntId, companies, people, chatOpen, setChatOpen } = useStore();
+  // ⌘J (Ctrl+J) opens and closes the chat, from any screen.
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") { e.preventDefault(); setChatOpen((o) => !o); } };
+    addEventListener("keydown", k);
+    return () => removeEventListener("keydown", k);
+  }, [setChatOpen]);
   const { dark, toggle } = useTheme();
   const nav = useNavigate();
   const loc = useLocation();
@@ -107,7 +114,7 @@ export function Shell() {
           )}
         </div>
       </aside>
-      <main className="main"><div className="page"><Outlet /></div></main>
+      <main className="main"><div className="page"><Outlet /></div>{chatOpen && <ChatDock onClose={() => setChatOpen(false)} />}</main>
       {appsOpen && <AppsDialog onClose={() => setAppsOpen(false)} />}
       <nav className="tabbar">
         {[["/app/companies", <IconBuildingSkyscraper size={20} stroke={1.7} key="c" />, "Companies"], ["/app/people", <IconUser size={20} stroke={1.7} key="p" />, "People"], ["/app/review", <IconLayoutKanban size={20} stroke={1.7} key="r" />, "Review"], ["/app/hunts/new", <IconPlus size={20} stroke={1.7} key="n" />, "New hunt"], ["/app/sources", <IconPlug size={20} stroke={1.7} key="s" />, "Sources"]].map(([to, icon, label]) => (

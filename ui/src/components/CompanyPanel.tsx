@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { IconBuilding, IconCalendar, IconCash, IconCheck, IconExternalLink, IconMapPin, IconQuestionMark, IconUsers, IconWorld, IconX } from "@tabler/icons-react";
-import { api, fmtMoney, type Company, type Person } from "../lib/api";
+import { api, extraFor, fmtMoney, type Company, type Person } from "../lib/api";
 import { useStore } from "../lib/store";
 import { Avatar, CheckStatus, Favicon, fullName, Spinner, StageTag } from "./bits";
 
@@ -37,7 +37,7 @@ export function CompanyPanel({ id, onClose }: { id: string; onClose: () => void 
           <span className="field-label"><IconCash size={16} />Stage</span><span className="field-value"><StageTag stage={c.stage_name} />{c.last_round_date && <span className="faint">{c.last_round_date.slice(0, 7)}</span>}</span>
           <span className="field-label"><IconBuilding size={16} />Raised</span><span className="field-value">{fmtMoney(c.funding_total) ?? <span className="faint">Not public</span>}</span>
           <span className="field-label"><IconMapPin size={16} />HQ</span><span className="field-value">{[c.city, c.country].filter(Boolean).join(", ") || <span className="faint">-</span>}</span>
-          <span className="field-label"><IconUsers size={16} />People</span><span className="field-value tabular">{c.headcount ?? <span className="faint">-</span>}</span>
+          <span className="field-label"><IconUsers size={16} />Team size</span><span className="field-value tabular">{c.headcount?.toLocaleString() ?? <span className="faint">-</span>}</span>
           <span className="field-label"><IconCalendar size={16} />Founded</span><span className="field-value tabular">{c.founded ?? <span className="faint">-</span>}</span>
           <span className="field-label"><IconWorld size={16} />Website</span><span className="field-value"><a href={c.url} target="_blank" rel="noreferrer" className="status" style={{ color: "var(--accent-text)" }}>{c.domain}<IconExternalLink size={12} /></a></span>
         </div>
@@ -50,13 +50,13 @@ export function CompanyPanel({ id, onClose }: { id: string; onClose: () => void 
                 {c.built_with_quote && <div className="quote">“{c.built_with_quote}”</div>}
                 {c.built_with_url && <a className="src ellipsis" href={c.built_with_url} target="_blank" rel="noreferrer">{c.built_with_url.replace(/^https?:\/\//, "")}</a>}
               </div>
-              {(c.extras ?? []).map((e) => (
-                <div key={e.label} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <div className="status"><span style={{ fontWeight: 500 }}>{e.label}</span>{e.value ? <span className="muted">{e.value}</span> : <span className="tag dashed">Not on their site</span>}</div>
-                  {e.quote && <div className="quote">“{e.quote}”</div>}
-                  {e.url && <a className="src ellipsis" href={e.url} target="_blank" rel="noreferrer">{e.url.replace(/^https?:\/\//, "")}</a>}
+              {(hunt?.columns ?? []).filter((col) => !col.known).map((col) => { const e = extraFor(c.extras, col); return (
+                <div key={col.id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div className="status"><span style={{ fontWeight: 500 }}>{col.label}</span>{e?.value ? <span className="muted">{e.value}</span> : <span className="tag dashed">{e?.tried === "research" ? "Not on their site" : e?.tried ? "Looking at one more page" : "Not filled yet"}</span>}</div>
+                  {e?.quote && <div className="quote">“{e.quote}”</div>}
+                  {e?.url && <a className="src ellipsis" href={e.url} target="_blank" rel="noreferrer">{e.url.replace(/^https?:\/\//, "")}</a>}
                 </div>
-              ))}
+              ); })}
             </div>
 
             {c.rules.length > 0 && (

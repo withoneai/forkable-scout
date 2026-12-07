@@ -46,5 +46,5 @@ else console.log(`  AI found: ${ai.map((a) => ({ claude: "Claude Code", codex: "
 
 await import(resolve(pkg, "dist/server.js"));
 for (let i = 0; i < 120 && !(await healthy()); i++) await new Promise((r) => setTimeout(r, 250));
-console.log(`\n  Open ${url}  (Ctrl+C to stop)\n  Your data: ~/.scout\n`);
+console.log(`\n  Open ${url}  (Ctrl+C to stop)\n  Your data: ${process.env.SCOUT_HOME ?? "~/.scout"}\n`);
 openBrowser();

@@ -6,7 +6,8 @@ import { Spinner } from "./bits";
 /** While a run works: one quiet line under the view bar. When it is done: a chip in the header. */
 export function RunStrip({ run, onStop }: { run: Run; onStop: () => void }) {
   const people = run.phase === "people" || run.phase === "check";
-  const steps = people
+  const fillStep = { key: "fill", label: `Filling ${run.fill_label || "your columns"}`, detail: run.fill_total ? `${run.filled} of ${run.fill_total}` : "" };
+  const steps = run.kind === "fill" ? [fillStep] : people
     ? [
         { key: "people", label: "Finding people", detail: `${run.people} found · ${run.emails} emails` },
         { key: "check", label: "Checking emails", detail: `${run.checked} checked` },
@@ -15,11 +16,12 @@ export function RunStrip({ run, onStop }: { run: Run; onStop: () => void }) {
         { key: "understand", label: "Planning the search", detail: "" },
         { key: "find", label: "Finding companies", detail: run.found ? `${run.found} found` : "" },
         { key: "read", label: "Reading their sites", detail: run.found ? `${run.read} of ${Math.max(run.found - run.left_out + (run.passed + run.unclear ? 0 : 0), run.read)} read · ${run.passed} passed` : "" },
+        ...(run.phase === "fill" ? [fillStep] : []),
       ];
   const order = steps.map((s) => s.key);
   const at = order.indexOf(run.phase);
   const total = Math.max(1, run.found - (run.left_out - 0));
-  const pct = run.phase === "read" ? Math.min(100, Math.round((run.read / Math.max(1, total)) * 100)) : run.phase === "find" ? 8 : run.phase === "check" ? 80 : 4;
+  const pct = run.phase === "fill" ? Math.min(100, Math.round((run.filled / Math.max(1, run.fill_total)) * 100)) : run.phase === "read" ? Math.min(100, Math.round((run.read / Math.max(1, total)) * 100)) : run.phase === "find" ? 8 : run.phase === "check" ? 80 : 4;
   return (
     <div className="runstrip">
       {steps.map((s, i) => (
@@ -40,6 +42,7 @@ export function LastRun({ run }: { run: Run | null }) {
   if (!run || run.status === "running") return null;
   const when = timeOf(run.finished_at ?? run.started_at);
   if (run.status === "failed") return <span className="last-run" style={{ color: "var(--red)" }} title={run.error ?? ""}><span className="dot" style={{ background: "var(--red)" }} />Last run failed · {when}</span>;
+  if (run.kind === "fill") return <span className="last-run hide-sm" title={run.error ?? undefined}><span className="dot" style={{ background: run.status === "done" ? "var(--accent)" : "var(--amber)" }} />{run.status === "done" ? "Filled" : "Stopped filling"} {run.fill_label} · {when}</span>;
   const what = run.people || run.emails ? `${run.emails} ${run.emails === 1 ? "email" : "emails"}` : `${run.passed} passed`;
   return <span className="last-run hide-sm"><span className="dot" style={{ background: "var(--accent)" }} />Last run {when} · {what}</span>;
 }

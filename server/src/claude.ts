@@ -171,7 +171,18 @@ export function askJson<T>(system: string, user: string, model: "haiku" | "sonne
   });
 }
 
-function extractJson<T>(text: string): T {
+/** One call to the engine in use, as plain text (the chat parses it, and falls back to the text itself). */
+export function askText(system: string, user: string, model: "haiku" | "sonnet" = "sonnet"): Promise<string> {
+  return slot(async () => {
+    const id = currentEngine();
+    const text = await ask(id, system, user, model === "haiku" ? "fast" : "smart");
+    const h = health.get(id);
+    if (h && !h.ok) health.set(id, { ok: true, issue: null, at: Date.now() });
+    return text;
+  });
+}
+
+export function extractJson<T>(text: string): T {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
   const body = fenced ? fenced[1]! : text;
   const start = body.search(/[[{]/);

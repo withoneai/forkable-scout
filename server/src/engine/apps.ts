@@ -245,6 +245,29 @@ export async function readSite(ctx: Ctx, url: string, hints: string[] = [], vend
   return { pages: [], reader: null, vendor: null };
 }
 
+/**
+ * One more page from a company's own site, for a column its saved pages do not answer (pricing,
+ * careers, customers...). The site's own links first; else one small site-map search. At most
+ * two Firecrawl calls, and none when no link fits.
+ */
+export async function researchPage(ctx: Ctx, siteUrl: string, words: string[], links: string[], have: string[]): Promise<Page | null> {
+  const c = appsFor(ctx, "read").find((x) => x.platform === "firecrawl");
+  if (!c || !words.length) return null;
+  const re = new RegExp(words.map(escapeRe).join("|"), "i");
+  const norm = (u: string) => u.replace(/^https?:\/\/(www\.)?/, "").replace(/[#?].*$/, "").replace(/\/$/, "").toLowerCase();
+  const fresh = (l: string) => { try { return sameSite(l, siteUrl) && !have.some((h) => norm(h) === norm(l)) && !/\/(blog|news|press)\/|\.(pdf|png|jpe?g|zip)$/i.test(l); } catch { return false; } };
+  const byPath = (ls: string[]) => ls.filter((l) => fresh(l) && re.test(new URL(l).pathname)).sort((a, b) => a.length - b.length)[0];
+  let url = byPath(links);
+  if (!url) {
+    const map = await run(ctx, c, ACTIONS.firecrawlMap, "Firecrawl · Find a page", { url: siteUrl, search: words.join(" "), limit: 20 });
+    const found = map.ok ? ((map.data as { links?: ({ url: string } | string)[] })?.links ?? []).map((l) => (typeof l === "string" ? l : l.url)) : [];
+    url = byPath(found) ?? found.find(fresh);
+  }
+  if (!url) return null;
+  const page = await scrape(ctx, c, url, false);
+  return page ? { url: page.url, markdown: page.markdown, links: page.links } : null;
+}
+
 const sameSite = (l: string, base: string) => { try { return new URL(l).hostname.replace(/^www\./, "") === new URL(base).hostname.replace(/^www\./, ""); } catch { return false; } };
 
 async function scrape(ctx: Ctx, c: Connection, url: string, withHtml: boolean, vendors: Vendor[] = []): Promise<(Page & { vendor?: { name: string; url: string } | null }) | null> {

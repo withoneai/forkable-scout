@@ -228,6 +228,35 @@ alter table hunts add column if not exists provider jsonb;
 alter table hunts add column if not exists extract jsonb not null default '[]';
 alter table hunts add column if not exists page_hints text[] not null default '{}';
 alter table companies add column if not exists extras jsonb not null default '[]';
+alter table hunts add column if not exists columns jsonb;
+alter table hunts add column if not exists hidden_cols text[] not null default '{}';
+alter table hunts add column if not exists column_ideas jsonb;
+alter table runs add column if not exists kind text not null default 'find';
+alter table runs add column if not exists fill_label text;
+alter table runs add column if not exists fill_total int not null default 0;
+alter table runs add column if not exists filled int not null default 0;
+alter table runs drop constraint if exists runs_phase_check;
+alter table runs add constraint runs_phase_check check (phase in ('understand','find','read','people','check','fill','done'));
+create table if not exists chats (
+  id text primary key,
+  hunt_id text not null references hunts(id) on delete cascade,
+  user_id text not null references users(id) on delete cascade,
+  title text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists chat_messages (
+  id text primary key,
+  chat_id text not null references chats(id) on delete cascade,
+  role text not null check (role in ('user','assistant')),
+  content text not null,
+  citations jsonb not null default '[]',
+  steps jsonb not null default '[]',
+  proposals jsonb not null default '[]',
+  followups jsonb not null default '[]',
+  error text,
+  created_at timestamptz not null default now()
+);
 create index if not exists companies_hunt on companies(hunt_id, fit desc nulls last);
 create index if not exists people_hunt on people(hunt_id);
 create index if not exists calls_user on calls(user_id, at desc);

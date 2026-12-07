@@ -9,6 +9,7 @@ import { one, q } from "../db.js";
 import { connections } from "../one.js";
 import { appsFor, checkEmail, domainOf, findCompanies, findPeople, readSite, vendorPattern, type Candidate, type Ctx, type Page, type Vendor } from "./apps.js";
 import { DEFAULT_PROVIDER, JUDGE_SYSTEM, QUERIES_SYSTEM, judgeUser, type ExtractSpec, type ProviderSpec, type Verdict } from "./prompts.js";
+import { aiColumns, columnsOf, extraFor, fillCompany, mergeAnswers, type Column, type CompanyRow } from "./columns.js";
 
 export const newId = (prefix: string) => `${prefix}_${randomBytes(9).toString("base64url")}`;
 
@@ -17,6 +18,7 @@ export interface HuntRow {
   employees_min: number | null; employees_max: number | null; must_haves: string[]; nice_to_haves: string[];
   titles: string[]; leave_out: string[]; queries: string[]; max_companies: number;
   must_labels: string[]; provider: ProviderSpec | null; extract: ExtractSpec[]; page_hints: string[];
+  columns: Column[] | null; hidden_cols: string[];
 }
 
 const running = new Map<string, { stop: boolean }>();
@@ -116,6 +118,7 @@ async function execute(userId: string, huntId: string, runId: string, flag: { st
     ctx.conns = await connections(userId);
     const h = (await one<HuntRow>("select * from hunts where id = $1", [huntId]))!;
     const provider: ProviderSpec = h.provider ?? structuredClone(DEFAULT_PROVIDER);
+    const cols = aiColumns(columnsOf(h));
 
     // 1. understand: search queries from the sentence (once per hunt)
     let queries = h.queries;
@@ -163,7 +166,7 @@ async function execute(userId: string, huntId: string, runId: string, flag: { st
       await bump(runId, "read");
       await q("update companies set status = 'judging', updated_at = now() where id = $1", [row.id]);
       try {
-        const v = await askJson<Verdict>(JUDGE_SYSTEM, judgeUser(c, pages, h.must_haves, h.nice_to_haves, provider, h.extract ?? []));
+        const v = await askJson<Verdict>(JUDGE_SYSTEM, judgeUser(c, pages, h.must_haves, h.nice_to_haves, provider, cols));
         const said0 = v.provider?.name && !/^(not seen|none|unknown|n\/a)$/i.test(v.provider.name) ? v.provider : null;
         // A company that is itself a provider in this category (Flinks in a bank-data hunt) runs its own.
         const isSelf = (p: NonNullable<Verdict["provider"]>) => (p.domain && (p.domain === c.domain || c.domain.endsWith(`.${p.domain}`))) || p.name?.toLowerCase().replace(/[^a-z0-9]/g, "") === c.name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -176,7 +179,7 @@ async function execute(userId: string, huntId: string, runId: string, flag: { st
         const must = v.rules.slice(0, h.must_haves.length);
         const status = must.some((r) => r.verdict === "fail") ? "left_out" : must.every((r) => r.verdict === "pass") ? "passed" : "unclear";
         const reason = status === "left_out" ? `Fails: ${must.find((r) => r.verdict === "fail")!.rule}` : null;
-        const extras = (h.extract ?? []).map((e) => { const a = (Array.isArray(v.extract) ? v.extract : []).find((x) => x.label?.toLowerCase() === e.label.toLowerCase()); const value = typeof a?.value === "string" && !/^(none|no|n\/a|null|unknown|not (stated|mentioned|specified|said)|-)\.?$/i.test(a.value.trim()) ? a.value.trim() : null; return { label: e.label, value, quote: value ? a?.quote ?? null : null, url: value ? a?.url ?? null : null }; });
+        const extras = mergeAnswers([], cols, v.extract, "pages");
         await q(`update companies set status = $2, sells = $3, built_with = $4, built_with_quote = $5, built_with_url = $6,
                  rules = $7, why = $8, fit = $9, left_out_reason = $10, extras = $11, updated_at = now() where id = $1`,
           [row.id, status, v.sells ?? null, built.name, built.quote ?? null, built.url ?? null,
@@ -190,10 +193,77 @@ async function execute(userId: string, huntId: string, runId: string, flag: { st
     }, () => flag.stop);
 
     if (aiDown) throw aiDown;
+    // Your columns: fill what the pages read so far left empty, for these companies and the ones found before.
+    if (!flag.stop) await fillAll(ctx, huntId, runId, flag, { retry: false });
     await setRun(runId, { phase: "done", status: flag.stop ? "stopped" : "done", finished_at: new Date(), wait_until: null, wait_app: null });
   } catch (err) {
     await setRun(runId, { status: "failed", error: (err as Error).message.slice(0, 400), finished_at: new Date() });
   }
+}
+
+// ---------- your columns ----------
+
+/**
+ * Fill the empty cells of your AI columns for every company that passed or is unclear. A cell
+ * never asked about is answered from the pages Scout already read; a cell those pages do not
+ * answer gets one research pass (one more page from their site). `retry` also re-researches
+ * cells an earlier pass could not answer ("Fill empty cells").
+ */
+async function fillGaps(ctx: Ctx, huntId: string, runId: string, flag: { stop: boolean }, o: { colIds?: string[] | null; retry: boolean }): Promise<boolean> {
+  const h = (await one<HuntRow>("select * from hunts where id = $1", [huntId]))!;
+  const cols = aiColumns(columnsOf(h)).filter((c) => !o.colIds?.length || o.colIds.includes(c.id));
+  if (!cols.length) return false;
+  const rows = (await q<CompanyRow>(`select id, domain, name, url, description, headcount, founded, city, country, last_round, last_round_date, extras
+    from companies where hunt_id = $1 and status in ('passed','unclear') order by fit desc nulls last`, [huntId])).rows;
+  const work = rows.map((r) => {
+    const targets = cols.filter((c) => { const e = extraFor(r.extras, c); return !e || (!e.value && (o.retry || e.tried !== "research")); });
+    const askPages = targets.filter((c) => { const e = extraFor(r.extras, c); return !e || o.retry; });
+    return { r, targets, askPages };
+  }).filter((w) => w.targets.length);
+  if (!work.length) return false;
+  const labels = cols.filter((c) => work.some((w) => w.targets.includes(c))).map((c) => c.label);
+  await setRun(runId, { phase: "fill", fill_label: labels.join(", ").slice(0, 120), fill_total: work.length, filled: 0 });
+  let down: AIUnavailable | null = null;
+  await pool(work, 3, async (w) => {
+    try { await fillCompany(ctx, w.r, w.targets, w.askPages, true); }
+    catch (err) { if (err instanceof AIUnavailable) { down = err; flag.stop = true; } else ctx.note(`${w.r.name}: ${(err as Error).message.slice(0, 120)}`); }
+    await bump(runId, "filled");
+  }, () => flag.stop);
+  if (down) throw down;
+  return true;
+}
+
+/** Fill until nothing is left: a column added while this job ran is filled before it ends. */
+async function fillAll(ctx: Ctx, huntId: string, runId: string, flag: { stop: boolean }, first: { colIds?: string[] | null; retry: boolean }) {
+  await fillGaps(ctx, huntId, runId, flag, first);
+  for (let i = 0; i < 4 && !flag.stop; i++) if (!(await fillGaps(ctx, huntId, runId, flag, { retry: false }))) break;
+}
+
+/** Fill a column now (just added, its question changed, or "Fill empty cells"). One job per hunt at a time. */
+export async function startFill(userId: string, huntId: string, colIds: string[] | null, retry: boolean): Promise<{ runId: string; queued: boolean }> {
+  const existing = await one<{ id: string }>("select id from runs where hunt_id = $1 and status = 'running' limit 1", [huntId]);
+  if (existing) return { runId: existing.id, queued: true };
+  const id = newId("run");
+  await q("insert into runs (id, hunt_id, user_id, status, phase, kind) values ($1,$2,$3,'running','fill','fill')", [id, huntId, userId]);
+  const flag = { stop: false };
+  running.set(id, flag);
+  void (async () => {
+    const notes: string[] = [];
+    const ctx: Ctx = { userId, runId: id, conns: [], note: (l) => { notes.push(l); void setRun(id, { note: notes.slice(-3).join(" · ") }); },
+      waiting: (app, until) => { void setRun(id, { wait_app: app, wait_until: until }); } };
+    try {
+      const ai = claudeHealth();
+      if (ai.checked && !ai.ok) throw new AIUnavailable(ai.issue ?? `${ai.name} can't answer right now.`);
+      ctx.conns = await connections(userId).catch(() => []);
+      await fillAll(ctx, huntId, id, flag, { colIds, retry });
+      await setRun(id, { phase: "done", status: flag.stop ? "stopped" : "done", finished_at: new Date(), wait_until: null, wait_app: null });
+    } catch (err) {
+      await setRun(id, { status: "failed", error: (err as Error).message.slice(0, 400), finished_at: new Date() });
+    } finally {
+      running.delete(id);
+    }
+  })();
+  return { runId: id, queued: false };
 }
 
 const clamp = (n: unknown) => (typeof n === "number" ? Math.max(0, Math.min(100, Math.round(n))) : null);

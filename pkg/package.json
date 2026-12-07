@@ -1,6 +1,6 @@
 {
   "name": "@krishp/scout",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Scout: describe who you want to sell to, get the companies and the people to talk to. Runs on your computer, signs in with One.",
   "license": "MIT",
   "type": "module",

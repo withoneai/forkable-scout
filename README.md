@@ -44,11 +44,36 @@ If an app refuses for a lasting reason (no API on your plan, out of credits, out
 grant), Scout sets it aside for the run and uses the next one. Every call is on the
 **Activity** screen.
 
+## Your own columns
+
+Press **+** at the end of the table header. A column is a name and one question
+("Free plan" · "Can people use it for free, or start a free trial?"). Scout fills it for every
+company that passed or is unclear, from the cheapest place that has the answer:
+
+1. **Already known** (team size, founded, last round): shown at once, free.
+2. **Pages Scout already read**: your AI answers from them, no web calls.
+3. **One more page** where those don't say: Scout finds the right page on their site
+   (pricing, careers...) and reads it, at most two Firecrawl calls.
+
+Every later run asks every column in the call each new company already gets, so new companies
+arrive filled. Click a header to edit its question, sort, filter, move, fill empty cells, hide
+(keeps the values) or delete. **Fields** lists every column. Up to 10 columns your AI fills per hunt.
+
+## Ask (the chat)
+
+**Ask** (⌘J) opens a panel that answers questions about the hunt with your own AI, tool-less like
+every other call. It reads the companies on your screen and can ask Scout for their saved pages
+or the other tabs. Every company it mentions links to that company. It never changes anything:
+to add a column, show some companies, sort, find people, keep or skip, or run again, it shows a
+card and your **Approve** is what acts. Chats are saved per hunt in your database.
+
 ## Where things live
 
 - `one.connect.ts`: what the Connect app asks for. Change the list (or use `ask: "everything"`) and run setup again.
 - `server/src/engine/apps.ts`: one adapter per app, grouped by job. Adding an app is one adapter.
 - `server/src/engine/prompts.ts`: the prompts your AI answers (draft a hunt, judge a company).
+- `server/src/engine/columns.ts`: your columns and how each cell gets filled.
+- `server/src/chat.ts`: the chat panel's turn: what your AI sees and the cards it may propose.
 - `server/src/claude.ts`: the three AI engines and how each runs with its tools turned off.
 - `~/.scout/db`: your Postgres, started on demand. `SCOUT_DATABASE_URL` points Scout at another one.
 

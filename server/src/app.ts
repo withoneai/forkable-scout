@@ -11,7 +11,9 @@ import { one, q } from "./db.js";
 import { connections, edge, getOneConnect, titleOf } from "./one.js";
 import { benchedReason, clearBench, JOB_LABELS, JOBS, type Job } from "./engine/apps.js";
 import { DRAFT_SYSTEM, draftUser, type Draft } from "./engine/prompts.js";
-import { findPeopleFor, newId, startRun, stopRun, stageOf } from "./engine/run.js";
+import { findPeopleFor, newId, startFill, startRun, stopRun, stageOf, type HuntRow } from "./engine/run.js";
+import { KNOWN, MAX_AI_COLUMNS, TYPES, IDEAS_SYSTEM, aiColumns, columnsOf, dropCells, slug, type Column, type ColumnType, type KnownField } from "./engine/columns.js";
+import { chatRoutes } from "./chat.js";
 
 type Env = { Variables: { sid: string } };
 export const app = new Hono<Env>();
@@ -260,7 +262,7 @@ app.get("/api/hunts", async (c) => {
   const uid = await requireUser(c);
   const rows = (await q(`select h.*, (select count(*) from companies where hunt_id = h.id and status = 'passed') passed,
     (select count(*) from people where hunt_id = h.id and email is not null) emails from hunts h where user_id = $1 order by created_at desc`, [uid])).rows;
-  return c.json({ hunts: rows });
+  return c.json({ hunts: rows.map((r) => ({ ...r, columns: columnsOf(r as unknown as HuntRow) })) });
 });
 
 app.post("/api/hunts", async (c) => {
@@ -304,6 +306,113 @@ app.post("/api/hunts/:id/people", async (c) => {
   if (!h) throw fail(404, "No such hunt.");
   const b = (await c.req.json().catch(() => ({}))) as { companyIds?: string[] };
   return c.json({ runId: await findPeopleFor(uid, c.req.param("id"), b.companyIds ?? null) });
+});
+
+// ---------- your columns ----------
+
+async function huntOf(uid: string, id: string): Promise<HuntRow> {
+  const h = await one<HuntRow>("select * from hunts where id = $1 and user_id = $2", [id, uid]);
+  if (!h) throw fail(404, "No such hunt.");
+  return h;
+}
+const saveColumns = (id: string, cols: Column[]) => q("update hunts set columns = $2, column_ideas = null where id = $1", [id, JSON.stringify(cols)]);
+const cleanType = (t: unknown): ColumnType => (TYPES.includes(t as ColumnType) ? (t as ColumnType) : "text");
+
+/** Add a column: an "already known" one shows at once; an AI one starts filling every company now. */
+app.post("/api/hunts/:id/columns", async (c) => {
+  const uid = await requireUser(c);
+  const h = await huntOf(uid, c.req.param("id"));
+  const b = (await c.req.json()) as { known?: string; label?: string; question?: string; type?: string };
+  const cols = columnsOf(h);
+  let col: Column;
+  if (b.known) {
+    const k = KNOWN[b.known as KnownField];
+    if (!k) throw fail(400, "Unknown column.");
+    if (cols.some((x) => x.known === b.known)) throw fail(400, `${k.label} is already a column.`);
+    col = { id: `k_${b.known}`, label: k.label, question: k.question, type: k.type, known: b.known as KnownField };
+  } else {
+    const label = (b.label ?? "").trim().slice(0, 40), question = (b.question ?? "").trim().slice(0, 300);
+    if (!label) throw fail(400, "Give the column a name.");
+    if (question.length < 6) throw fail(400, "Write the question Scout should answer for every company.");
+    if (aiColumns(cols).length >= MAX_AI_COLUMNS) throw fail(400, `A hunt can have ${MAX_AI_COLUMNS} columns your AI fills. Delete one first.`);
+    if (cols.some((x) => x.label.toLowerCase() === label.toLowerCase())) throw fail(400, `There is already a column called ${label}.`);
+    let id = `c_${slug(label)}`;
+    while (cols.some((x) => x.id === id)) id = `${id}_2`;
+    col = { id, label, question, type: cleanType(b.type) };
+  }
+  await saveColumns(h.id, [...cols, col]);
+  await q("update hunts set hidden_cols = array_remove(hidden_cols, $2) where id = $1", [h.id, `col:${col.id}`]);
+  if (col.known) return c.json({ column: col, runId: null, queued: false });
+  const r = await startFill(uid, h.id, [col.id], false);
+  return c.json({ column: col, ...r });
+});
+
+/** Rename a column, or change its question (which empties it and fills it again). */
+app.patch("/api/hunts/:id/columns/:col", async (c) => {
+  const uid = await requireUser(c);
+  const h = await huntOf(uid, c.req.param("id"));
+  const cols = columnsOf(h);
+  const i = cols.findIndex((x) => x.id === c.req.param("col"));
+  if (i < 0) throw fail(404, "No such column.");
+  const b = (await c.req.json()) as { label?: string; question?: string; type?: string };
+  const old = cols[i]!;
+  const next: Column = { ...old, label: (b.label ?? old.label).trim().slice(0, 40) || old.label };
+  if (!old.known) { next.question = (b.question ?? old.question).trim().slice(0, 300) || old.question; next.type = b.type ? cleanType(b.type) : old.type; }
+  if (cols.some((x, j) => j !== i && x.label.toLowerCase() === next.label.toLowerCase())) throw fail(400, `There is already a column called ${next.label}.`);
+  cols[i] = next;
+  await saveColumns(h.id, cols);
+  const refill = !old.known && (next.question !== old.question || next.type !== old.type);
+  if (!refill) return c.json({ column: next, runId: null, queued: false });
+  await dropCells(h.id, old);
+  return c.json({ column: next, ...(await startFill(uid, h.id, [next.id], false)) });
+});
+
+app.delete("/api/hunts/:id/columns/:col", async (c) => {
+  const uid = await requireUser(c);
+  const h = await huntOf(uid, c.req.param("id"));
+  const cols = columnsOf(h);
+  const col = cols.find((x) => x.id === c.req.param("col"));
+  if (!col) throw fail(404, "No such column.");
+  await saveColumns(h.id, cols.filter((x) => x.id !== col.id));
+  if (!col.known) await dropCells(h.id, col);
+  return c.json({ ok: true });
+});
+
+/** Fill a column's empty cells again, including ones an earlier pass could not answer. */
+app.post("/api/hunts/:id/columns/:col/fill", async (c) => {
+  const uid = await requireUser(c);
+  const h = await huntOf(uid, c.req.param("id"));
+  if (!columnsOf(h).some((x) => x.id === c.req.param("col") && !x.known)) throw fail(404, "No such column.");
+  return c.json(await startFill(uid, h.id, [c.req.param("col")], true));
+});
+
+/** Which columns are hidden, and the order of your own columns. Hiding keeps every value. */
+app.put("/api/hunts/:id/view", async (c) => {
+  const uid = await requireUser(c);
+  const h = await huntOf(uid, c.req.param("id"));
+  const b = (await c.req.json()) as { hidden?: string[]; order?: string[] };
+  if (Array.isArray(b.hidden)) await q("update hunts set hidden_cols = $2 where id = $1", [h.id, b.hidden.map(String).filter((k) => /^[a-z_]+(:[\w-]+)?$/.test(k)).slice(0, 60)]);
+  if (Array.isArray(b.order)) {
+    const cols = columnsOf(h);
+    const sorted = [...cols].sort((a, z) => (b.order!.indexOf(a.id) + 1 || 999) - (b.order!.indexOf(z.id) + 1 || 999));
+    await saveColumns(h.id, sorted);
+  }
+  return c.json({ ok: true });
+});
+
+/** A few column ideas for this hunt, written once by your AI and kept until the columns change. */
+app.get("/api/hunts/:id/column-ideas", async (c) => {
+  const uid = await requireUser(c);
+  const h = await huntOf(uid, c.req.param("id"));
+  const cached = (h as unknown as { column_ideas: unknown }).column_ideas;
+  if (Array.isArray(cached)) return c.json({ ideas: cached });
+  const cols = columnsOf(h);
+  const r = await askJson<{ ideas?: { label?: string; question?: string; type?: string }[] }>(IDEAS_SYSTEM,
+    `Who they sell to: ${h.prompt}\nRules: ${h.must_haves.join("; ")}\nExisting columns (never suggest these again, nor anything that asks the same): What they sell, Stage, Raised, HQ, Team size, ${h.must_labels?.join(", ") ?? ""}, ${h.provider?.label ?? "Built with"} (${h.provider?.question ?? "which vendor powers it"}), People, Fit, ${cols.map((x) => `${x.label} (${x.question})`).join(", ")}`);
+  const ideas = (Array.isArray(r.ideas) ? r.ideas : []).filter((x) => x?.label && x?.question && !cols.some((y) => y.label.toLowerCase() === String(x.label).toLowerCase()))
+    .slice(0, 4).map((x) => ({ label: String(x.label).slice(0, 40), question: String(x.question).slice(0, 300), type: cleanType(x.type) }));
+  await q("update hunts set column_ideas = $2 where id = $1", [h.id, JSON.stringify(ideas)]);
+  return c.json({ ideas });
 });
 
 app.get("/api/runs/latest", async (c) => {
@@ -355,6 +464,8 @@ app.get("/api/calls", async (c) => {
   const rows = (await q("select * from calls where user_id = $1 order by at desc limit 200", [uid])).rows;
   return c.json({ calls: rows });
 });
+
+chatRoutes(app, requireUser);
 
 // ---------- the built UI, when it exists (pnpm build; pnpm start) ----------
 
