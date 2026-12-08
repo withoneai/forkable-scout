@@ -12,6 +12,7 @@ import { People } from "./screens/People";
 import { Review } from "./screens/Review";
 import { NewHunt } from "./screens/NewHunt";
 import { Activity, Sources } from "./screens/Sources";
+import { Agents } from "./screens/Agents";
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -41,6 +42,7 @@ function AppRoutes() {
         <Route path="hunts/new" element={<NewHunt />} />
         <Route path="sources" element={<Sources />} />
         <Route path="activity" element={<Activity />} />
+        <Route path="agents" element={<Agents />} />
         <Route path="*" element={<Navigate to="companies" replace />} />
       </Route>
     </Routes>

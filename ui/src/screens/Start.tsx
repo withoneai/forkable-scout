@@ -16,6 +16,7 @@ export function Start({ me }: { me: Me }) {
         <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center", gap: 22, maxWidth: 400 }}>
           <h1 className="serif" style={{ fontWeight: 400, fontSize: 38, lineHeight: "44px", letterSpacing: "-0.02em", margin: 0 }}>Leads you can check<br /><span style={{ color: "var(--accent-text)" }}>in ten seconds</span></h1>
           <p className="muted" style={{ margin: 0, fontSize: 15, lineHeight: 1.55 }}>Scout finds companies that fit, reads their sites, and shows a quote for every rule they pass. Then the people who own the problem, with emails checked twice.</p>
+          {params.get("cli") && <div className="tag blue" style={{ height: "auto", padding: "8px 10px", whiteSpace: "normal" }}>The Scout CLI asked to sign in. Continue with One here first, then run scout login again in your terminal.</div>}
           {err && err !== "success" && <div className="tag red" style={{ height: "auto", padding: "8px 10px", whiteSpace: "normal" }}>Sign in with One did not finish{err === "denied" ? ": you said no on One's page" : ""}. Try again.</div>}
           {ready ? (
             <OneLink className="btn lg ink" href="/api/one/authorize" style={{ justifyContent: "center", height: 44 }}><OneMark size={16} />Continue with One</OneLink>

@@ -1,15 +1,60 @@
 // Scout's own Postgres, on this computer: ~/.scout/db, started on demand.
 // Every lead, page and call lives here and nowhere else.
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import pg from "pg";
 import { HOME, PG_PORT } from "./config.js";
 
 const USER = "scout";
-const PASSWORD = "scout";
 const DB_NAME = "scout";
+/** The password every Scout up to 0.3 used. Tried only to move an older database to its own password. */
+const LEGACY_PASSWORD = "scout";
+
+/**
+ * This computer's database password: made here the first time, kept in ~/.scout/pg.json with mode 0600.
+ * It is only a password, never data.
+ */
+const pgFile = () => resolve(HOME, "pg.json");
+function storedPassword(): string | null {
+  try {
+    const p = JSON.parse(readFileSync(pgFile(), "utf8")) as { password?: string };
+    return p.password && /^[A-Za-z0-9_-]{16,}$/.test(p.password) ? p.password : null;
+  } catch { return null; }
+}
+function savePassword(pw: string): void {
+  mkdirSync(HOME, { recursive: true });
+  writeFileSync(pgFile(), JSON.stringify({ password: pw }), { mode: 0o600 });
+  try { chmodSync(pgFile(), 0o600); } catch { /* best effort */ }
+}
+const newPassword = () => randomBytes(24).toString("base64url");
+
+/**
+ * Sign in to the embedded Postgres as Scout. A database made before 0.4 still has the old shared
+ * password: Scout writes its new one to pg.json first and only then changes the role to it, so a
+ * crash at any point leaves one of the two working (both are tried on every start). No data moves.
+ */
+async function adminClient(port: number, log: (l: string) => void): Promise<{ client: pg.Client; pw: string }> {
+  const attempt = async (pw: string): Promise<pg.Client | null> => {
+    const c = new pg.Client({ host: "127.0.0.1", port, user: USER, password: pw, database: "postgres" });
+    try { await c.connect(); return c; } catch (e) {
+      await c.end().catch(() => {});
+      if ((e as { code?: string }).code === "28P01") return null; // wrong password: try the next one
+      throw e;
+    }
+  };
+  const stored = storedPassword();
+  if (stored) { const c = await attempt(stored); if (c) return { client: c, pw: stored }; }
+  const c = await attempt(LEGACY_PASSWORD);
+  if (!c) throw new Error(`Scout could not sign in to its database in ${resolve(HOME, "db")}. Its password is kept in ${pgFile()}.`);
+  const pw = stored ?? newPassword();
+  savePassword(pw);
+  await c.query(`alter role ${USER} with password '${pw}'`); // base64url: nothing to escape
+  log(`[scout] your database now has its own password, kept in ${pgFile()}`);
+  return { client: c, pw };
+}
 
 export type Db = pg.Pool;
 export let pool: Db;
@@ -62,20 +107,24 @@ export async function bootDb(log: (l: string) => void): Promise<Db> {
     if (!port) {
       hydrateSymlinks();
       const { default: Ctor } = (await import("embedded-postgres")) as unknown as { default: new (o: Record<string, unknown>) => EmbeddedPostgres };
-      embedded = new Ctor({ databaseDir: dataDir, user: USER, password: PASSWORD, port: PG_PORT, persistent: true, onLog: () => {}, onError: () => {} });
-      if (!existsSync(resolve(dataDir, "PG_VERSION"))) {
+      const fresh = !existsSync(resolve(dataDir, "PG_VERSION"));
+      // A new database is made with its own password from the start. The password given here is
+      // used only by initialise(); an existing database keeps its own until adminClient moves it.
+      let initPw = storedPassword();
+      if (fresh && !initPw) { initPw = newPassword(); savePassword(initPw); }
+      embedded = new Ctor({ databaseDir: dataDir, user: USER, password: initPw ?? LEGACY_PASSWORD, port: PG_PORT, persistent: true, onLog: () => {}, onError: () => {} });
+      if (fresh) {
         log("[scout] creating your local database in ~/.scout/db");
         await embedded.initialise();
       }
       await embedded.start();
       port = PG_PORT;
     }
-    const admin = new pg.Client({ host: "127.0.0.1", port, user: USER, password: PASSWORD, database: "postgres" });
-    await admin.connect();
+    const { client: admin, pw } = await adminClient(port, log);
     const has = await admin.query("select 1 from pg_database where datname = $1", [DB_NAME]);
     if (!has.rowCount) await admin.query(`create database ${DB_NAME}`);
     await admin.end();
-    pool = new pg.Pool({ host: "127.0.0.1", port, user: USER, password: PASSWORD, database: DB_NAME, max: 8 });
+    pool = new pg.Pool({ host: "127.0.0.1", port, user: USER, password: pw, database: DB_NAME, max: 8 });
   }
   await pool.query(SCHEMA);
   return pool;
@@ -260,4 +309,18 @@ create table if not exists chat_messages (
 create index if not exists companies_hunt on companies(hunt_id, fit desc nulls last);
 create index if not exists people_hunt on people(hunt_id);
 create index if not exists calls_user on calls(user_id, at desc);
+create table if not exists cli_tokens (
+  hash text primary key,
+  user_id text not null references users(id) on delete cascade,
+  name text not null,
+  created_at timestamptz not null default now(),
+  last_used timestamptz
+);
+create table if not exists cli_codes (
+  code text primary key,
+  user_id text not null references users(id) on delete cascade,
+  challenge text not null,
+  redirect text not null,
+  expires timestamptz not null
+);
 `;

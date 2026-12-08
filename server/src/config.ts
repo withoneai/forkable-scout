@@ -3,6 +3,7 @@
 // Ports are pinned so the Connect redirect URI never floats:
 //   server  http://localhost:52390   (API, Sign in with One callback)
 //   ui      http://localhost:5690    (Vite, proxies /api to the server)
+//   mcp     http://localhost:52390/mcp  (for AI apps; the CLI and `scout mcp` use it too)
 //
 // The Connect app's public ids come from .env (written by `one connect create`);
 // the two secrets come from the macOS Keychain (pasted on /setup/connect), or
@@ -18,6 +19,7 @@ export const HOME = process.env.SCOUT_HOME ?? resolve(os.homedir(), ".scout");
 export const PORT = Number(process.env.SCOUT_PORT ?? 52390);
 export const UI_URL = process.env.SCOUT_UI_URL ?? "http://localhost:5690";
 export const PG_PORT = Number(process.env.SCOUT_PG_PORT ?? 55490);
+export const VERSION = "0.4.0";
 export const localRedirectUri = () => `http://localhost:${PORT}/api/one/callback`;
 
 /**

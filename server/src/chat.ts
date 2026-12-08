@@ -106,116 +106,128 @@ export function chatRoutes(app: App, requireUser: Need) {
     if (!h || !message) return c.json({ error: { message: h ? "Ask something first." : "No such hunt." } }, 400);
 
     return streamSSE(c, async (stream) => {
-      const send = (ev: Record<string, unknown>) => stream.writeSSE({ data: JSON.stringify(ev) });
-      const steps: Step[] = [];
-      const step = async (s: Step) => { const i = steps.findIndex((x) => x.id === s.id); if (i >= 0) steps[i] = s; else steps.push(s); await send({ type: "step", step: s }); };
-
-      let chatId = b.chatId ? (await one<{ id: string }>("select id from chats where id = $1 and user_id = $2 and hunt_id = $3", [b.chatId, uid, h.id]))?.id ?? null : null;
-      if (!chatId) {
-        chatId = newId("chat");
-        await q("insert into chats (id, hunt_id, user_id, title) values ($1,$2,$3,$4)", [chatId, h.id, uid, message.slice(0, 70)]);
-      }
-      const history = (await q<{ role: string; content: string }>("select role, content from chat_messages where chat_id = $1 and error is null order by created_at desc limit 6", [chatId])).rows.reverse();
-      await q("insert into chat_messages (id, chat_id, role, content) values ($1,$2,'user',$3)", [newId("msg"), chatId, message]);
-      const messageId = newId("msg");
-      await send({ type: "chat", chatId, messageId });
-
-      try {
-        const ai = claudeHealth();
-        if (ai.checked && !ai.ok) throw new AIUnavailable(ai.issue ?? `${ai.name} can't answer right now.`);
-        // Every company in the hunt has a fixed number (oldest first), so numbers stay the same across a chat.
-        const all = (await q<Co>(`select co.id, co.name, co.domain, co.status, co.sells, co.last_round, co.funding_total, co.city, co.country, co.headcount, co.founded,
-            co.last_round_date, co.rules, co.built_with, co.extras, co.fit, co.why, co.left_out_reason, co.stage,
-            (select json_agg(json_build_object('name', trim(coalesce(p.first_name,'') || ' ' || coalesce(p.last_name,'')), 'title', p.title, 'email', p.email) order by p.created_at) from people p where p.company_id = co.id) people
-          from companies co where co.hunt_id = $1 order by co.created_at, co.id limit 400`, [h.id])).rows;
-        const num = new Map(all.map((co, i) => [co.id, i + 1]));
-        const byNum = (n: number) => all[n - 1];
-        const cols = columnsOf(h);
-        const inView = (Array.isArray(b.view?.ids) ? b.view!.ids : []).map((id) => all.find((x) => x.id === id)).filter((x): x is Co => !!x).slice(0, 80);
-        const shown = new Set(inView.map((x) => x.id));
-        const tab = b.view?.label || "this tab";
-        const counts = ["passed", "unclear", "left_out"].map((s) => `${STATUS[s]} ${all.filter((x) => x.status === s || (s === "unclear" && x.status === "error")).length}`).join(" · ");
-        const huntBlock = [
-          `Hunt: ${h.name}. Looking for: ${h.prompt}`,
-          h.must_haves.length ? `Rules a company must pass: ${h.must_haves.map((r, i) => `${i + 1}. ${r}`).join(" ")}` : null,
-          h.nice_to_haves.length ? `Nice to have: ${h.nice_to_haves.join("; ")}` : null,
-          h.titles.length ? `People they want to reach: ${h.titles.join(", ")}` : null,
-          `Table columns: What they sell, Stage, Raised, HQ, ${h.must_labels?.join(", ") ?? ""}, ${h.provider?.label ?? "Built with"} (${h.provider?.question ?? "which vendor powers it"}), ${cols.map((x) => `${x.label}${x.known ? "" : ` (${x.question})`}`).join(", ")}, People, Fit, Why them.`,
-          `Columns that can still be added for free: ${Object.values(KNOWN).filter((k) => !cols.some((x) => x.label === k.label)).map((k) => k.label).join(", ") || "none"}.`,
-          `Tabs: ${counts}. ${all.length} companies in all. The table is sorted by ${String(b.view?.sort ?? "fit").replace(/^col:.*/, "one of the columns")}.`,
-        ].filter(Boolean).join("\n");
-
-        await step({ id: "read", label: `Read the ${inView.length} ${inView.length === 1 ? "company" : "companies"} on ${tab}`, state: "done" });
-        let extra = "";
-        let more = false;
-        let answer: { answer?: unknown; followups?: unknown; proposals?: unknown } | null = null;
-        let raw = "";
-        for (let round = 0; round < 3 && !answer; round++) {
-          const last = round === 2;
-          await step({ id: "write", label: "Writing", state: "running" });
-          const rows = (more ? all : inView).map((co) => line(num.get(co.id)!, co, h, cols)).join("\n");
-          const hist = history.length ? `Earlier in this chat:\n${history.map((m) => `${m.role === "user" ? "Founder" : "You"}: ${m.content.slice(0, 1200)}`).join("\n")}\n\n` : "";
-          const user = `${huntBlock}\n\nCompanies ${more ? "in this hunt" : `on the founder's screen (${tab})`}:\n${rows || "(none)"}${more ? "" : `\n(${all.length - inView.length} more companies are on other tabs.)`}${extra}\n\n${hist}Founder: ${message}${last ? "\n\nAnswer now." : ""}`;
-          raw = await askText(SYSTEM, user, "sonnet");
-          let out: { need?: { pages?: unknown; more?: unknown }; answer?: unknown } | null = null;
-          try { out = extractJson(raw); } catch { out = null; }
-          if (!out) { answer = { answer: raw.trim() }; break; }
-          const need = out.need;
-          if (need && typeof out.answer !== "string" && !last) {
-            const pages = (Array.isArray(need.pages) ? need.pages : []).map(Number).filter((n) => byNum(n)).slice(0, 3);
-            if (pages.length) {
-              const names = pages.map((n) => byNum(n)!.name);
-              await step({ id: `pages${round}`, label: `Read the saved pages of ${names.join(", ")}`, state: "running" });
-              for (const n of pages) {
-                const co = byNum(n)!;
-                const ps = await savedPages(co.domain, 2);
-                extra += `\n\nSaved website text of [${n}] ${co.name}:\n${ps.length ? ps.map((p) => `=== ${p.url} ===\n${p.markdown.slice(0, 3500)}`).join("\n") : "(Scout has no pages saved for it.)"}`;
-              }
-              await step({ id: `pages${round}`, label: `Read the saved pages of ${names.join(", ")}`, state: "done" });
-            }
-            if (need.more && !more) { more = true; await step({ id: "more", label: `Looked at all ${all.length} companies in this hunt`, state: "done" }); }
-            if (!pages.length && !need.more) answer = { answer: "I couldn't work that out from these leads." };
-            continue;
-          }
-          answer = out;
-        }
-        await step({ id: "write", label: "Writing", state: "done" });
-
-        // Citations: [n] (or [n, m]) that name a real company; anything else is dropped.
-        let text = typeof answer?.answer === "string" ? answer.answer : raw.trim();
-        text = text.replace(/\[(\d+(?:\s*,\s*\d+)+)\]/g, (_, list: string) => list.split(/\s*,\s*/).map((n) => `[${n}]`).join(""));
-        const used = [...new Set([...text.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))];
-        const citations: Citation[] = [];
-        for (const n of used) {
-          const co = byNum(n);
-          if (!co) { text = text.replace(new RegExp(`\\s?\\[${n}\\]`, "g"), ""); continue; }
-          citations.push({ n, companyId: co.id, name: co.name, domain: co.domain });
-        }
-        const ids = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).map(Number).map((n) => byNum(n)?.id).filter((x): x is string => !!x))];
-        const proposals: Proposal[] = [];
-        for (const p of (Array.isArray(answer?.proposals) ? answer!.proposals : []) as Record<string, unknown>[]) {
-          const id = `p${proposals.length + 1}`;
-          if (p?.kind === "add_column" && typeof p.label === "string" && typeof p.question === "string" && !cols.some((x) => x.label.toLowerCase() === p.label!.toString().toLowerCase()))
-            proposals.push({ id, kind: "add_column", label: p.label.slice(0, 40), question: p.question.slice(0, 300), type: TYPES.includes(p.type as ColumnType) ? (p.type as ColumnType) : "text" });
-          else if (p?.kind === "show" && ids(p.ids).length) proposals.push({ id, kind: "show", label: String(p.label ?? "From the chat").slice(0, 50), ids: ids(p.ids) });
-          else if (p?.kind === "sort" && ["fit", "raised", "newest", "name"].includes(String(p.by))) proposals.push({ id, kind: "sort", by: p.by as "fit" });
-          else if ((p?.kind === "find_people" || p?.kind === "keep" || p?.kind === "skip") && ids(p.ids).length) proposals.push({ id, kind: p.kind, ids: ids(p.ids) });
-          else if (p?.kind === "run_again") proposals.push({ id, kind: "run_again" });
-          if (proposals.length >= 3) break;
-        }
-        const followups = (Array.isArray(answer?.followups) ? answer!.followups : []).map(String).filter(Boolean).slice(0, 2).map((s) => s.slice(0, 140));
-        await send({ type: "answer", text, citations, ai: ai.name });
-        if (proposals.length) await send({ type: "proposals", proposals });
-        if (followups.length) await send({ type: "followups", items: followups });
-        await q("insert into chat_messages (id, chat_id, role, content, citations, steps, proposals, followups) values ($1,$2,'assistant',$3,$4,$5,$6,$7)",
-          [messageId, chatId, text, JSON.stringify(citations), JSON.stringify(steps), JSON.stringify(proposals), JSON.stringify(followups)]);
-        await q("update chats set updated_at = now() where id = $1", [chatId]);
-      } catch (err) {
-        const msg = (err as Error).message.slice(0, 400);
-        await q("insert into chat_messages (id, chat_id, role, content, steps, error) values ($1,$2,'assistant','',$3,$4)", [messageId, chatId, JSON.stringify(steps), msg]);
-        await send({ type: "error", message: msg, needsAi: err instanceof AIUnavailable });
-      }
-      await send({ type: "done" });
+      await chatTurn(uid, h, message, b, (ev) => stream.writeSSE({ data: JSON.stringify(ev) }));
+      await stream.writeSSE({ data: JSON.stringify({ type: "done" }) });
     });
   });
+}
+
+export interface TurnResult { chatId: string; messageId: string; text: string; citations: Citation[]; proposals: Proposal[]; followups: string[]; error: string | null; ai: string }
+export interface View { tab?: string; ids?: string[]; label?: string; sort?: string }
+
+/**
+ * One chat turn about one hunt: the panel streams its events, and agents (MCP `ask`) read the
+ * result. Both save the turn in the hunt's chats, so it shows in Scout's chat panel too.
+ */
+export async function chatTurn(uid: string, h: HuntRow, message: string, b: { chatId?: string; view?: View }, send: (ev: Record<string, unknown>) => Promise<unknown> = async () => {}): Promise<TurnResult> {
+  const steps: Step[] = [];
+  const step = async (s: Step) => { const i = steps.findIndex((x) => x.id === s.id); if (i >= 0) steps[i] = s; else steps.push(s); await send({ type: "step", step: s }); };
+
+  let chatId = b.chatId ? (await one<{ id: string }>("select id from chats where id = $1 and user_id = $2 and hunt_id = $3", [b.chatId, uid, h.id]))?.id ?? null : null;
+  if (!chatId) {
+    chatId = newId("chat");
+    await q("insert into chats (id, hunt_id, user_id, title) values ($1,$2,$3,$4)", [chatId, h.id, uid, message.slice(0, 70)]);
+  }
+  const history = (await q<{ role: string; content: string }>("select role, content from chat_messages where chat_id = $1 and error is null order by created_at desc limit 6", [chatId])).rows.reverse();
+  await q("insert into chat_messages (id, chat_id, role, content) values ($1,$2,'user',$3)", [newId("msg"), chatId, message]);
+  const messageId = newId("msg");
+  await send({ type: "chat", chatId, messageId });
+  const ai = claudeHealth();
+
+  try {
+    if (ai.checked && !ai.ok) throw new AIUnavailable(ai.issue ?? `${ai.name} can't answer right now.`);
+    // Every company in the hunt has a fixed number (oldest first), so numbers stay the same across a chat.
+    const all = (await q<Co>(`select co.id, co.name, co.domain, co.status, co.sells, co.last_round, co.funding_total, co.city, co.country, co.headcount, co.founded,
+        co.last_round_date, co.rules, co.built_with, co.extras, co.fit, co.why, co.left_out_reason, co.stage,
+        (select json_agg(json_build_object('name', trim(coalesce(p.first_name,'') || ' ' || coalesce(p.last_name,'')), 'title', p.title, 'email', p.email) order by p.created_at) from people p where p.company_id = co.id) people
+      from companies co where co.hunt_id = $1 order by co.created_at, co.id limit 400`, [h.id])).rows;
+    const num = new Map(all.map((co, i) => [co.id, i + 1]));
+    const byNum = (n: number) => all[n - 1];
+    const cols = columnsOf(h);
+    const inView = (Array.isArray(b.view?.ids) ? b.view!.ids : []).map((id) => all.find((x) => x.id === id)).filter((x): x is Co => !!x).slice(0, 80);
+    const shown = new Set(inView.map((x) => x.id));
+    const tab = b.view?.label || "this tab";
+    const counts = ["passed", "unclear", "left_out"].map((s) => `${STATUS[s]} ${all.filter((x) => x.status === s || (s === "unclear" && x.status === "error")).length}`).join(" · ");
+    const huntBlock = [
+      `Hunt: ${h.name}. Looking for: ${h.prompt}`,
+      h.must_haves.length ? `Rules a company must pass: ${h.must_haves.map((r, i) => `${i + 1}. ${r}`).join(" ")}` : null,
+      h.nice_to_haves.length ? `Nice to have: ${h.nice_to_haves.join("; ")}` : null,
+      h.titles.length ? `People they want to reach: ${h.titles.join(", ")}` : null,
+      `Table columns: What they sell, Stage, Raised, HQ, ${h.must_labels?.join(", ") ?? ""}, ${h.provider?.label ?? "Built with"} (${h.provider?.question ?? "which vendor powers it"}), ${cols.map((x) => `${x.label}${x.known ? "" : ` (${x.question})`}`).join(", ")}, People, Fit, Why them.`,
+      `Columns that can still be added for free: ${Object.values(KNOWN).filter((k) => !cols.some((x) => x.label === k.label)).map((k) => k.label).join(", ") || "none"}.`,
+      `Tabs: ${counts}. ${all.length} companies in all. The table is sorted by ${String(b.view?.sort ?? "fit").replace(/^col:.*/, "one of the columns")}.`,
+    ].filter(Boolean).join("\n");
+
+    await step({ id: "read", label: `Read the ${inView.length} ${inView.length === 1 ? "company" : "companies"} on ${tab}`, state: "done" });
+    let extra = "";
+    let more = false;
+    let answer: { answer?: unknown; followups?: unknown; proposals?: unknown } | null = null;
+    let raw = "";
+    for (let round = 0; round < 3 && !answer; round++) {
+      const last = round === 2;
+      await step({ id: "write", label: "Writing", state: "running" });
+      const rows = (more ? all : inView).map((co) => line(num.get(co.id)!, co, h, cols)).join("\n");
+      const hist = history.length ? `Earlier in this chat:\n${history.map((m) => `${m.role === "user" ? "Founder" : "You"}: ${m.content.slice(0, 1200)}`).join("\n")}\n\n` : "";
+      const user = `${huntBlock}\n\nCompanies ${more ? "in this hunt" : `on the founder's screen (${tab})`}:\n${rows || "(none)"}${more ? "" : `\n(${all.length - inView.length} more companies are on other tabs.)`}${extra}\n\n${hist}Founder: ${message}${last ? "\n\nAnswer now." : ""}`;
+      raw = await askText(SYSTEM, user, "sonnet");
+      let out: { need?: { pages?: unknown; more?: unknown }; answer?: unknown } | null = null;
+      try { out = extractJson(raw); } catch { out = null; }
+      if (!out) { answer = { answer: raw.trim() }; break; }
+      const need = out.need;
+      if (need && typeof out.answer !== "string" && !last) {
+        const pages = (Array.isArray(need.pages) ? need.pages : []).map(Number).filter((n) => byNum(n)).slice(0, 3);
+        if (pages.length) {
+          const names = pages.map((n) => byNum(n)!.name);
+          await step({ id: `pages${round}`, label: `Read the saved pages of ${names.join(", ")}`, state: "running" });
+          for (const n of pages) {
+            const co = byNum(n)!;
+            const ps = await savedPages(co.domain, 2);
+            extra += `\n\nSaved website text of [${n}] ${co.name}:\n${ps.length ? ps.map((p) => `=== ${p.url} ===\n${p.markdown.slice(0, 3500)}`).join("\n") : "(Scout has no pages saved for it.)"}`;
+          }
+          await step({ id: `pages${round}`, label: `Read the saved pages of ${names.join(", ")}`, state: "done" });
+        }
+        if (need.more && !more) { more = true; await step({ id: "more", label: `Looked at all ${all.length} companies in this hunt`, state: "done" }); }
+        if (!pages.length && !need.more) answer = { answer: "I couldn't work that out from these leads." };
+        continue;
+      }
+      answer = out;
+    }
+    await step({ id: "write", label: "Writing", state: "done" });
+
+    // Citations: [n] (or [n, m]) that name a real company; anything else is dropped.
+    let text = typeof answer?.answer === "string" ? answer.answer : raw.trim();
+    text = text.replace(/\[(\d+(?:\s*,\s*\d+)+)\]/g, (_, list: string) => list.split(/\s*,\s*/).map((n) => `[${n}]`).join(""));
+    const used = [...new Set([...text.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))];
+    const citations: Citation[] = [];
+    for (const n of used) {
+      const co = byNum(n);
+      if (!co) { text = text.replace(new RegExp(`\\s?\\[${n}\\]`, "g"), ""); continue; }
+      citations.push({ n, companyId: co.id, name: co.name, domain: co.domain });
+    }
+    const ids = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).map(Number).map((n) => byNum(n)?.id).filter((x): x is string => !!x))];
+    const proposals: Proposal[] = [];
+    for (const p of (Array.isArray(answer?.proposals) ? answer!.proposals : []) as Record<string, unknown>[]) {
+      const id = `p${proposals.length + 1}`;
+      if (p?.kind === "add_column" && typeof p.label === "string" && typeof p.question === "string" && !cols.some((x) => x.label.toLowerCase() === p.label!.toString().toLowerCase()))
+        proposals.push({ id, kind: "add_column", label: p.label.slice(0, 40), question: p.question.slice(0, 300), type: TYPES.includes(p.type as ColumnType) ? (p.type as ColumnType) : "text" });
+      else if (p?.kind === "show" && ids(p.ids).length) proposals.push({ id, kind: "show", label: String(p.label ?? "From the chat").slice(0, 50), ids: ids(p.ids) });
+      else if (p?.kind === "sort" && ["fit", "raised", "newest", "name"].includes(String(p.by))) proposals.push({ id, kind: "sort", by: p.by as "fit" });
+      else if ((p?.kind === "find_people" || p?.kind === "keep" || p?.kind === "skip") && ids(p.ids).length) proposals.push({ id, kind: p.kind, ids: ids(p.ids) });
+      else if (p?.kind === "run_again") proposals.push({ id, kind: "run_again" });
+      if (proposals.length >= 3) break;
+    }
+    const followups = (Array.isArray(answer?.followups) ? answer!.followups : []).map(String).filter(Boolean).slice(0, 2).map((s) => s.slice(0, 140));
+    await send({ type: "answer", text, citations, ai: ai.name });
+    if (proposals.length) await send({ type: "proposals", proposals });
+    if (followups.length) await send({ type: "followups", items: followups });
+    await q("insert into chat_messages (id, chat_id, role, content, citations, steps, proposals, followups) values ($1,$2,'assistant',$3,$4,$5,$6,$7)",
+      [messageId, chatId, text, JSON.stringify(citations), JSON.stringify(steps), JSON.stringify(proposals), JSON.stringify(followups)]);
+    await q("update chats set updated_at = now() where id = $1", [chatId]);
+    return { chatId, messageId, text, citations, proposals, followups, error: null, ai: ai.name };
+  } catch (err) {
+    const msg = (err as Error).message.slice(0, 400);
+    await q("insert into chat_messages (id, chat_id, role, content, steps, error) values ($1,$2,'assistant','',$3,$4)", [messageId, chatId, JSON.stringify(steps), msg]);
+    await send({ type: "error", message: msg, needsAi: err instanceof AIUnavailable });
+    return { chatId, messageId, text: "", citations: [], proposals: [], followups: [], error: msg, ai: ai.name };
+  }
 }

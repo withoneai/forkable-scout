@@ -6,7 +6,7 @@ import { checkConnectField, CONNECT_FIELDS, type ConnectFieldName } from "./conn
 import { creator, isConfigured, missing, profileOf, reloadConnect, resolved, store } from "./connect.js";
 import type { ConnectName } from "./connect-store.js";
 import { ENGINES, aiStatus, askJson, claudeHealth, setEngine, type EngineId } from "./claude.js";
-import { EDGE_URL, PORT, ROOT, TRANSPORT, UI_URL, connectEnv, localRedirectUri } from "./config.js";
+import { EDGE_URL, PORT, ROOT, TRANSPORT, UI_URL, VERSION, connectEnv, localRedirectUri } from "./config.js";
 import { one, q } from "./db.js";
 import { connections, edge, getOneConnect, titleOf } from "./one.js";
 import { benchedReason, clearBench, JOB_LABELS, JOBS, type Job } from "./engine/apps.js";
@@ -14,8 +14,9 @@ import { DRAFT_SYSTEM, draftUser, type Draft } from "./engine/prompts.js";
 import { findPeopleFor, newId, startFill, startRun, stopRun, stageOf, type HuntRow } from "./engine/run.js";
 import { KNOWN, MAX_AI_COLUMNS, TYPES, IDEAS_SYSTEM, aiColumns, columnsOf, dropCells, slug, type Column, type ColumnType, type KnownField } from "./engine/columns.js";
 import { chatRoutes } from "./chat.js";
+import { AGENTS, agentStatus, handleMcp, installAgent, mintToken, pkceOk, sha, userForToken, type Agent } from "./mcp.js";
 
-type Env = { Variables: { sid: string } };
+type Env = { Variables: { sid: string; bearer: string | null } };
 export const app = new Hono<Env>();
 const SID = "scout_sid";
 
@@ -25,19 +26,33 @@ app.onError((err, c) => {
 });
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
 
-app.use("/api/*", async (c, next) => {
-  let sid = getCookie(c, SID);
-  if (!sid || !/^[A-Za-z0-9_-]{16,80}$/.test(sid)) {
-    sid = newId("sid").replace("sid_", "s") + newId("x").slice(2);
-    setCookie(c, SID, sid, { httpOnly: true, sameSite: "Lax", path: "/", maxAge: 400 * 86400 });
+// Only this computer: the server listens on 127.0.0.1, and refuses other Host headers (DNS rebinding).
+const LOCAL = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+app.use("*", async (c, next) => {
+  const host = (c.req.header("host") ?? "").replace(/:\d+$/, "");
+  if (!LOCAL.has(host)) return c.json({ error: { message: "Scout answers only on this computer." } }, 403);
+  await next();
+});
+
+// The CLI and AI apps send a Scout token; the browser has its cookie.
+app.use("*", async (c, next) => {
+  const auth = c.req.header("authorization");
+  c.set("bearer", auth?.startsWith("Bearer ") ? auth.slice(7).trim() : null);
+  if (!c.get("bearer") && (c.req.path.startsWith("/api/") || c.req.path.startsWith("/cli/"))) {
+    let sid = getCookie(c, SID);
+    if (!sid || !/^[A-Za-z0-9_-]{16,80}$/.test(sid)) {
+      sid = newId("sid").replace("sid_", "s") + newId("x").slice(2);
+      setCookie(c, SID, sid, { httpOnly: true, sameSite: "Lax", path: "/", maxAge: 400 * 86400 });
+    }
+    c.set("sid", sid);
   }
-  c.set("sid", sid);
   await next();
 });
 
 /** This browser's user, created on first need. */
 async function userFor(c: Context<Env>): Promise<string> {
   const sid = c.get("sid");
+  if (!sid) throw fail(401, "Sign in first.");
   const row = await one<{ user_id: string }>("select user_id from sessions where sid = $1", [sid]);
   if (row) return row.user_id;
   const id = TRANSPORT === "cli" ? "usr_local" : newId("usr");
@@ -47,6 +62,8 @@ async function userFor(c: Context<Env>): Promise<string> {
 }
 
 async function signedIn(c: Context<Env>): Promise<string | null> {
+  const bearer = c.get("bearer");
+  if (bearer) return userForToken(bearer);
   const uid = await userFor(c);
   if (TRANSPORT === "cli") return uid;
   const cu = await one("select 1 from connect_users where user_id = $1", [uid]);
@@ -54,11 +71,10 @@ async function signedIn(c: Context<Env>): Promise<string | null> {
 }
 async function requireUser(c: Context<Env>): Promise<string> {
   const u = await signedIn(c);
-  if (!u) throw fail(401, "Sign in with One first.");
+  if (!u) throw fail(401, c.get("bearer") ? "That Scout sign-in is no longer valid. Run scout login." : "Sign in with One first.");
   return u;
 }
 
-const LOCAL = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 function localOnly(c: Context<Env>) {
   const host = (c.req.header("host") ?? "").replace(/:\d+$/, "");
   if (!LOCAL.has(host)) throw fail(403, "Setup answers only on this computer.");
@@ -66,7 +82,7 @@ function localOnly(c: Context<Env>) {
 
 // ---------- health and me ----------
 
-app.get("/api/health", (c) => c.json({ ok: true }));
+app.get("/api/health", (c) => c.json({ ok: true, app: "scout", version: VERSION }));
 
 app.get("/api/me", async (c) => {
   const uid = await signedIn(c);
@@ -467,6 +483,54 @@ app.get("/api/calls", async (c) => {
 
 chatRoutes(app, requireUser);
 
+// ---------- agents and the CLI ----------
+
+app.get("/api/agents", async (c) => { await requireUser(c); return c.json({ agents: agentStatus(), mcpUrl: `http://localhost:${PORT}/mcp` }); });
+app.post("/api/agents/:agent/install", async (c) => {
+  const uid = await requireUser(c);
+  const a = c.req.param("agent") as Agent;
+  if (!AGENTS.includes(a)) throw fail(400, "Unknown agent.");
+  return c.json(await installAgent(uid, a));
+});
+
+/** The CLI's browser sign-in: PKCE, a loopback redirect, and a one-time code. */
+app.get("/cli/authorize", async (c) => {
+  const challenge = c.req.query("code_challenge") ?? "";
+  const redirect = c.req.query("redirect_uri") ?? "";
+  const state = c.req.query("state") ?? "";
+  if (!/^[A-Za-z0-9_-]{43}$/.test(challenge) || !/^http:\/\/127\.0\.0\.1:\d+\/callback$/.test(redirect) || !/^[A-Za-z0-9_-]{8,128}$/.test(state)) return c.text("This sign-in link is broken. Run scout login again.", 400);
+  const uid = await signedIn(c);
+  if (!uid) return c.redirect(`${UI_URL}/start?cli=1`, 302);
+  const code = newId("code");
+  await q("insert into cli_codes (code, user_id, challenge, redirect, expires) values ($1,$2,$3,$4, now() + interval '5 minutes')", [code, uid, challenge, redirect]);
+  const u = new URL(redirect); u.searchParams.set("code", code); u.searchParams.set("state", state);
+  return c.redirect(u.toString(), 302);
+});
+app.post("/api/cli/token", async (c) => {
+  const { code, code_verifier, name } = (await c.req.json()) as { code?: string; code_verifier?: string; name?: string };
+  const row = await one<{ user_id: string; challenge: string; expires: Date }>("delete from cli_codes where code = $1 returning user_id, challenge, expires", [code ?? ""]);
+  if (!row || row.expires < new Date() || !code_verifier || !pkceOk(code_verifier, row.challenge)) throw fail(400, "That sign-in did not finish. Run scout login again.");
+  return c.json({ token: await mintToken(row.user_id, String(name ?? "Scout CLI").slice(0, 80)) });
+});
+app.post("/api/cli/logout", async (c) => {
+  const t = c.get("bearer");
+  if (t) await q("delete from cli_tokens where hash = $1", [sha(t)]);
+  return c.json({ ok: true });
+});
+
+// ---------- MCP (Streamable HTTP; JSON answers) ----------
+
+app.post("/mcp", async (c) => {
+  const uid = await userForToken(c.get("bearer"));
+  if (!uid) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Sign in to Scout first: run scout login, or add Scout from its Agents and CLI screen." } }, 401);
+  const body = (await c.req.json().catch(() => null)) as Parameters<typeof handleMcp>[1] | Parameters<typeof handleMcp>[1][] | null;
+  if (!body || typeof body !== "object") return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+  if (Array.isArray(body)) return c.json((await Promise.all(body.map((m) => handleMcp(uid, m)))).filter(Boolean));
+  const r = await handleMcp(uid, body);
+  return r ? c.json(r) : c.body(null, 202);
+});
+app.get("/mcp", (c) => c.body(null, 405));
+
 // ---------- the built UI, when it exists (pnpm build; pnpm start) ----------
 
 const MIME: Record<string, string> = {
@@ -474,7 +538,8 @@ const MIME: Record<string, string> = {
   svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", ico: "image/x-icon",
   woff: "font/woff", woff2: "font/woff2", txt: "text/plain; charset=utf-8", map: "application/json",
 };
-const DIST = process.env.SCOUT_UI_DIST ?? resolve(ROOT, "ui/dist");
+// resolve() normalises the path: an unresolved ".." would never match file.startsWith(DIST) and every asset would fall through to index.html.
+const DIST = resolve(process.env.SCOUT_UI_DIST ?? resolve(ROOT, "ui/dist"));
 app.get("*", async (c) => {
   if (c.req.path.startsWith("/api/")) return c.json({ error: { message: "Not found" } }, 404);
   if (!existsSync(DIST)) return c.redirect(`${UI_URL}${c.req.path}`, 302);

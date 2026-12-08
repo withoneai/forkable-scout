@@ -7,6 +7,7 @@
 //   POST /call        check the session, add the Connect key + cu_ id, pass the call to One
 //   GET  /connections the apps the person granted, every page
 //   GET  /me          who signed in (name, email)
+//   POST /renew       a fresh session for a valid one (sessions last 30 days from their last renewal)
 //
 // It keeps nothing: no database, no KV, no logs of bodies. The session is the only state,
 // and it lives on the person's computer. Turning Scout off in One ends every call at once.
@@ -22,6 +23,8 @@ export interface Env {
 
 const SCOPES = ["user:profile:read", "user:connections:read", "user:connections:write", "org:connections:read", "org:connections:write", "project:connections:read", "project:connections:write"];
 const TX_COOKIE = "scout_tx";
+/** A session works for 30 days after it was last renewed; /renew hands back a fresh one while it is still valid. */
+const SESSION_TTL_MS = 30 * 86400_000;
 const enc = new TextEncoder();
 
 const b64url = (bytes: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -66,7 +69,7 @@ interface Session { cu: string; org?: string; project?: string; iat: number; v: 
 async function session(req: Request, env: Env): Promise<Session | null> {
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   const s = await open<Session>(env.SESSION_SECRET, token);
-  return s && /^cu_[0-9a-f]{64}$/.test(s.cu) ? s : null;
+  return s && /^cu_[0-9a-f]{64}$/.test(s.cu) && typeof s.iat === "number" && Date.now() - s.iat < SESSION_TTL_MS ? s : null;
 }
 
 function oneHeaders(env: Env, s: Session): Record<string, string> {
@@ -144,6 +147,10 @@ export default {
     if (url.pathname === "/me" && req.method === "GET") {
       const r = await fetch(`${api}/v1/users/whoami`, { headers: oneHeaders(env, s) });
       return new Response(await r.text(), { status: r.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+
+    if (url.pathname === "/renew" && req.method === "POST") {
+      return json({ session: await seal(env.SESSION_SECRET, { ...s, iat: Date.now() } satisfies Session) });
     }
 
     if (url.pathname === "/connections" && req.method === "GET") {

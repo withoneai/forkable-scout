@@ -48,6 +48,8 @@ export interface SourceApp { platform: string; title: string; jobs: string[]; ca
 export interface Sources { asked: { platform: string; title: string; connected: boolean; jobs: string[] }[]; apps: SourceApp[]; jobs: { job: string; label: string; app: string | null; options: string[] }[]; manageUrl: string }
 export interface CallRow { id: string; platform: string; action: string; status: number; ok: boolean; ms: number; note: string | null; at: string; run_id: string | null; connection_key: string | null }
 
+export interface AgentsInfo { agents: { id: string; name: string; available: boolean; installed: boolean }[]; mcpUrl: string }
+
 export interface ChatStep { id: string; label: string; state: "running" | "done" }
 export interface Citation { n: number; companyId: string; name: string; domain: string }
 export type Proposal = { id: string; done?: string } & (

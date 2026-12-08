@@ -3,7 +3,7 @@ import { AppsDialog, AppStack } from "./AppsDialog";
 import { AiPicker } from "./AiPicker";
 import { ChatDock } from "./ChatDock";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { IconActivity, IconBuildingSkyscraper, IconChevronDown, IconLayoutKanban, IconLogout, IconMoon, IconPlug, IconPlus, IconSun, IconUser } from "@tabler/icons-react";
+import { IconActivity, IconBuildingSkyscraper, IconChevronDown, IconLayoutKanban, IconLogout, IconMoon, IconPlug, IconPlus, IconSun, IconTerminal2, IconUser } from "@tabler/icons-react";
 import { api, colorFor, type Sources } from "../lib/api";
 import markSvg from "../assets/one-mark.svg?raw";
 import { useStore } from "../lib/store";
@@ -88,6 +88,7 @@ export function Shell() {
           <div className="nav-title">Workspace</div>
           {item("/app/sources", <IconPlug size={16} stroke={1.8} />, "Sources")}
           {item("/app/activity", <IconActivity size={16} stroke={1.8} />, "Activity")}
+          {item("/app/agents", <IconTerminal2 size={16} stroke={1.8} />, "Agents and CLI")}
         </div>
 
         <div style={{ marginTop: "auto", paddingBottom: 8 }}>

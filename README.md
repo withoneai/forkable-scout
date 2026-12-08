@@ -67,6 +67,16 @@ or the other tabs. Every company it mentions links to that company. It never cha
 to add a column, show some companies, sort, find people, keep or skip, or run again, it shows a
 card and your **Approve** is what acts. Chats are saved per hunt in your database.
 
+## Agents and the CLI
+
+Scout answers AI apps at `http://localhost:52390/mcp` (MCP over HTTP, JSON answers) and through
+`scout mcp`, a stdio bridge. **Agents and CLI** in Scout connects Claude Code, Codex, Cursor or
+Claude Desktop with one click; `scout login` signs the terminal in (PKCE through your signed-in
+browser). Tokens are stored hashed; each app's own token lives in `~/.scout/agents/<app>.json`
+(mode 0600), never in the app's config. Tools: `list_hunts`, `get_hunt`, `search_companies`,
+`get_company`, `search_people`, `ask`, `run_hunt`. Everything is read only except `run_hunt`.
+The CLI (`pkg/bin/scout.js`) mirrors them: `scout hunts | hunt | companies | company | people | ask | run`.
+
 ## Where things live
 
 - `one.connect.ts`: what the Connect app asks for. Change the list (or use `ask: "everything"`) and run setup again.
@@ -75,7 +85,8 @@ card and your **Approve** is what acts. Chats are saved per hunt in your databas
 - `server/src/engine/columns.ts`: your columns and how each cell gets filled.
 - `server/src/chat.ts`: the chat panel's turn: what your AI sees and the cards it may propose.
 - `server/src/claude.ts`: the three AI engines and how each runs with its tools turned off.
-- `~/.scout/db`: your Postgres, started on demand. `SCOUT_DATABASE_URL` points Scout at another one.
+- `server/src/mcp.ts`: the MCP tools, CLI tokens and the one-click agent installs.
+- `~/.scout/db`: your Postgres, started on demand, with its own password in `~/.scout/pg.json`. `SCOUT_DATABASE_URL` points Scout at another one.
 
 `SCOUT_TRANSPORT=cli pnpm dev:server` runs every call through your logged-in One CLI instead
 of a Connect grant. It is for developing Scout before a Connect app exists.
