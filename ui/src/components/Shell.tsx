@@ -11,6 +11,7 @@ import { FeedbackDialog } from "./Dialogs";
 import { api, colorFor, type Playbook, type Sources } from "../lib/api";
 import { PLAYBOOK_EVENT } from "../screens/Playbook";
 import markSvg from "../assets/one-mark.svg?raw";
+import scoutSvg from "../assets/scout-mark.svg?raw";
 import { useStore } from "../lib/store";
 import { Avatar } from "./bits";
 
@@ -30,8 +31,13 @@ const MARK = markSvg
   .replace(/<\?xml[^>]*>/, "")
   .replace(/fill="(white|#fff|#FFF|#ffffff|#FFFFFF|black|#000|#000000)"/g, 'fill="currentColor"')
   .replace(/width="[^"]*" height="[^"]*"/, 'width="100%" height="100%"');
-export function Logo({ size = 16, color = "var(--font-primary)" }: { size?: number; color?: string }) {
+export function OneLogo({ size = 16, color = "var(--font-primary)" }: { size?: number; color?: string }) {
   return <span aria-hidden style={{ width: size, height: size, color, display: "inline-flex", flexShrink: 0 }} dangerouslySetInnerHTML={{ __html: MARK }} />;
+}
+/** Scout's S from the Forkable brand kit (public/brand), cropped to the mark. It takes currentColor. */
+const SCOUT = scoutSvg.replace(/width="\d+" height="\d+"/, 'width="100%" height="100%"');
+export function Logo({ size = 16, color = "var(--font-primary)" }: { size?: number; color?: string }) {
+  return <span aria-hidden style={{ width: size, height: size, color, display: "inline-flex", flexShrink: 0 }} dangerouslySetInnerHTML={{ __html: SCOUT }} />;
 }
 
 export function Shell() {

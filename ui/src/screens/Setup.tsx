@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { IconArrowLeft, IconCheck, IconExternalLink, IconKey, IconLock } from "@tabler/icons-react";
 import { api, ApiError } from "../lib/api";
-import { Logo } from "../components/Shell";
+import { OneLogo } from "../components/Shell";
 import { Spinner } from "../components/bits";
 
 interface Field { name: string; label: string; secret: boolean; required: boolean; where: string; placeholder: string; saved: boolean; from: string | null; last4: string | null }
@@ -67,7 +67,7 @@ export function Setup() {
       <div style={{ maxWidth: 680, margin: "0 auto", padding: "40px 24px 80px", display: "flex", flexDirection: "column", gap: 20 }}>
         <Link to="/start" className="status muted" style={{ alignSelf: "flex-start" }}><IconArrowLeft size={14} />Back</Link>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <Logo size={28} />
+          <OneLogo size={28} />
           <h1 className="serif" style={{ fontWeight: 400, fontSize: 32, lineHeight: "38px", letterSpacing: "-0.02em", margin: "8px 0 0" }}>Set up Sign in with One</h1>
           <p className="muted" style={{ margin: 0, lineHeight: 1.55, fontSize: 14 }}>Scout signs you in with your own One Connect app, so every call runs on your accounts and stays inside what you allow. Two minutes, once.</p>
         </div>
