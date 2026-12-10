@@ -14,7 +14,14 @@ import { one as dbOne } from "./db.js";
 import { q } from "./db.js";
 
 export interface Connection { platform: string; key: string; title: string; access: string; account: string | null }
-export interface CallInput { platform: string; actionId: string; label: string; body?: unknown; query?: Record<string, string | string[]> }
+export interface CallInput {
+  platform: string; actionId: string; label: string; body?: unknown; query?: Record<string, string | string[]>;
+  /** For actions outside ROUTES: the catalog's method and path, with `{{placeholders}}` filled from pathParams. */
+  method?: string; path?: string; pathParams?: Record<string, string | number>;
+}
+/** A catalog path with its `{{placeholders}}` filled in, each value URL-encoded. */
+export const fillPath = (path: string, params: Record<string, string | number> = {}) =>
+  path.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => { if (params[k] == null) throw new Error(`Missing ${k} for ${path}`); return encodeURIComponent(String(params[k])); });
 export interface CallResult { ok: boolean; status: number; data: unknown; error: string | null; blocked: boolean }
 
 let oneConnect: OneConnectKeyClient | null = null;
@@ -99,15 +106,18 @@ export async function call(userId: string, runId: string | null, conn: Connectio
 
 async function callConnect(userId: string, conn: Connection, input: CallInput): Promise<CallResult> {
   if (!oneConnect) return { ok: false, status: 0, data: null, error: "Sign in with One is not set up.", blocked: false };
-  const r = await oneConnect.runAction(userId, { connectionKey: conn.key, actionId: input.actionId, body: input.body, query: input.query });
+  const r = await oneConnect.runAction(userId, { connectionKey: conn.key, actionId: input.actionId, body: input.body, query: input.query,
+    ...(input.method ? { method: input.method } : {}), ...(input.path ? { path: input.path, pathParams: input.pathParams } : {}) });
   const error = r.ok ? null : r.blockedByGrant ? "Outside what you allowed Scout to do." : providerError(r.data) ?? `${conn.platform} answered ${r.status}`;
   return { ok: r.ok, status: r.status, data: r.data, error, blocked: r.blockedByGrant };
 }
 
 async function callHosted(userId: string, conn: Connection, input: CallInput): Promise<CallResult> {
-  const route = ROUTES[input.actionId];
+  const route: [string, string] | undefined = input.method && input.path ? [input.method, fillPath(input.path, input.pathParams)] : ROUTES[input.actionId];
   if (!route) return { ok: false, status: 0, data: null, error: `Scout does not know the route of ${input.actionId}`, blocked: false };
-  const r = await edge(userId, "/call", { method: "POST", headers: { "content-type": "application/json" },
+  // A page that hangs (some sites keep Firecrawl busy for 5 minutes) is given up after 150 seconds,
+  // so one slow site never holds a whole run.
+  const r = await edge(userId, "/call", { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(150_000),
     body: JSON.stringify({ connectionKey: conn.key, actionId: input.actionId, method: route[0], path: route[1], query: input.query, body: input.body }) });
   const text = await r.text();
   let data: unknown = text;
@@ -122,6 +132,7 @@ async function callCli(conn: Connection, input: CallInput): Promise<CallResult> 
   const args = ["--agent", "actions", "execute", conn.platform, input.actionId, conn.key, "--skip-validation"];
   if (input.body !== undefined) args.push("-d", JSON.stringify(input.body));
   if (input.query) args.push("--query-params", JSON.stringify(input.query));
+  if (input.pathParams) args.push("--path-vars", JSON.stringify(input.pathParams));
   const out = await runCli(args).catch((e: Error) => e.message);
   let j: { response?: unknown; error?: string } = {};
   try { j = JSON.parse(out); } catch { return { ok: false, status: 0, data: null, error: out.slice(0, 300), blocked: false }; }

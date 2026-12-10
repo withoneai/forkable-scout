@@ -2,6 +2,7 @@ import type { ChatStep, Citation, Proposal } from "./api";
 
 export type ChatEvent =
   | { type: "chat"; chatId: string; messageId: string }
+  | { type: "title"; title: string }
   | { type: "step"; step: ChatStep }
   | { type: "answer"; text: string; citations: Citation[]; ai: string }
   | { type: "proposals"; proposals: Proposal[] }

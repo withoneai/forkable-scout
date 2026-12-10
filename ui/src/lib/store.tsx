@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type ColumnType, type Company, type Hunt, type Me, type Person, type Run } from "./api";
+import { api, type ChatSummary, type ColumnDraft, type Company, type CutOff, type Hunt, type Me, type Person, type Run } from "./api";
 
 /** What the table shows right now, so the chat answers about the same companies. */
 export interface TableView { tab: string; label: string; ids: string[] }
@@ -17,7 +17,16 @@ interface Store {
   sort: SortKey; setSort: (s: SortKey) => void;
   openId: string | null; setOpenId: (id: string | null) => void;
   /** A column the chat proposed, opened in the new-column form to edit before adding. */
-  columnDraft: { label: string; question: string; type: ColumnType } | null; setColumnDraft: (d: { label: string; question: string; type: ColumnType } | null) => void;
+  columnDraft: ColumnDraft | null; setColumnDraft: (d: ColumnDraft | null) => void;
+  /** A chat to open in the Ask panel (from the sidebar, the Chats page or ⌘K). */
+  chatPick: { huntId: string; chatId: string; n: number } | null; openChat: (huntId: string, chatId: string) => void;
+  recentChats: ChatSummary[]; bumpChats: () => void;
+  cutoff: CutOff | null;
+  version: { version: string; latest: string | null; update: boolean } | null;
+  /** Open a person's email (a new draft or their conversation), from anywhere. */
+  compose: { personIds: string[] } | null; setCompose: (v: { personIds: string[] } | null) => void;
+  threadId: string | null; setThreadId: (id: string | null) => void;
+  palette: boolean; setPalette: (v: boolean) => void;
 }
 const Ctx = createContext<Store | null>(null);
 export const useStore = () => useContext(Ctx)!;
@@ -28,6 +37,7 @@ export function StoreProvider({ me, children }: { me: Me; children: ReactNode })
   const [companies, setCompanies] = useState<Company[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [run, setRun] = useState<Run | null>(null);
+  const [cutoff, setCutoff] = useState<CutOff | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const stored = (() => { try { return localStorage.getItem("scout-hunt"); } catch { return null; } })();
@@ -42,11 +52,12 @@ export function StoreProvider({ me, children }: { me: Me; children: ReactNode })
     setHunts(hs);
     const id = params.get("hunt") ?? (hs.some((h) => h.id === stored) ? stored : hs[0]?.id ?? null);
     if (id) {
-      const [c, p, r] = await Promise.all([
+      const [c, p, r, k] = await Promise.all([
         api<{ companies: Company[] }>(`/companies?hunt=${id}`), api<{ people: Person[] }>(`/people?hunt=${id}`), api<{ run: Run | null }>(`/runs/latest?hunt=${id}`),
+        api<{ cutoff: CutOff | null }>(`/runs/cutoff?hunt=${id}`).catch(() => ({ cutoff: null })),
       ]);
-      setCompanies(c.companies); setPeople(p.people); setRun(r.run);
-    } else { setCompanies([]); setPeople([]); setRun(null); }
+      setCompanies(c.companies); setPeople(p.people); setRun(r.run); setCutoff(r.run?.status === "running" ? null : k.cutoff);
+    } else { setCompanies([]); setPeople([]); setRun(null); setCutoff(null); }
     setLoaded(true);
   }, [params, stored]);
 
@@ -71,9 +82,24 @@ export function StoreProvider({ me, children }: { me: Me; children: ReactNode })
   const [chatFilter, setChatFilter] = useState<{ label: string; ids: string[] } | null>(null);
   const [sort, setSort] = useState<SortKey>("fit");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [columnDraft, setColumnDraft] = useState<{ label: string; question: string; type: ColumnType } | null>(null);
+  const [columnDraft, setColumnDraft] = useState<ColumnDraft | null>(null);
+  const [chatPick, setChatPick] = useState<{ huntId: string; chatId: string; n: number } | null>(null);
+  const openChat = useCallback((h: string, chatId: string) => {
+    try { localStorage.setItem(`scout-chat-${h}`, chatId); } catch { /* private mode */ }
+    setHuntId(h); setChatOpen(true); setChatPick((p) => ({ huntId: h, chatId, n: (p?.n ?? 0) + 1 }));
+  }, [setHuntId, setChatOpen]);
+  const [recentChats, setRecentChats] = useState<ChatSummary[]>([]);
+  const [chatsN, setChatsN] = useState(0);
+  const bumpChats = useCallback(() => setChatsN((n) => n + 1), []);
+  useEffect(() => { void api<{ chats: ChatSummary[] }>("/chats").then((r) => setRecentChats(r.chats.slice(0, 5))).catch(() => {}); }, [chatsN, hunts.length]);
+  const [version, setVersion] = useState<{ version: string; latest: string | null; update: boolean } | null>(null);
+  useEffect(() => { void api<{ version: string; latest: string | null; update: boolean }>("/version").then(setVersion).catch(() => {}); }, []);
+  const [compose, setCompose] = useState<{ personIds: string[] } | null>(null);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [palette, setPalette] = useState(false);
   useEffect(() => { setChatFilter(null); setOpenId(null); }, [huntId]);
-  const value = useMemo(() => ({ me, hunts, hunt, huntId, setHuntId, companies, people, run, loaded, refresh, toast, chatOpen, setChatOpen, view, setView, chatFilter, setChatFilter, sort, setSort, openId, setOpenId, columnDraft, setColumnDraft }),
-    [me, hunts, hunt, huntId, setHuntId, companies, people, run, loaded, refresh, toast, chatOpen, setChatOpen, view, chatFilter, sort, openId, columnDraft]);
+  const value = useMemo(() => ({ me, hunts, hunt, huntId, setHuntId, companies, people, run, loaded, refresh, toast, chatOpen, setChatOpen, view, setView, chatFilter, setChatFilter, sort, setSort, openId, setOpenId, columnDraft, setColumnDraft,
+    chatPick, openChat, recentChats, bumpChats, cutoff, version, compose, setCompose, threadId, setThreadId, palette, setPalette }),
+    [me, hunts, hunt, huntId, setHuntId, companies, people, run, loaded, refresh, toast, chatOpen, setChatOpen, view, chatFilter, sort, openId, columnDraft, chatPick, openChat, recentChats, bumpChats, cutoff, version, compose, threadId, palette]);
   return <Ctx.Provider value={value}>{children}{toastMsg && <div className="toast">{toastMsg}</div>}</Ctx.Provider>;
 }

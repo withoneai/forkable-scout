@@ -1,9 +1,10 @@
-import { useState, type KeyboardEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { IconAlertTriangle, IconArrowRight, IconCheck, IconPlus, IconSparkles, IconTarget, IconX } from "@tabler/icons-react";
-import { api, ApiError, type Draft } from "../lib/api";
+import { api, ApiError, type Draft, type Playbook } from "../lib/api";
 import { useStore } from "../lib/store";
 import { Spinner } from "../components/bits";
+import { Switch } from "./Playbook";
 
 const EXAMPLES = [
   "Series A to C software companies in the US or UK whose users connect tools like Gmail, Slack or a CRM inside the product, where an AI agent acts for the user",
@@ -52,14 +53,18 @@ export function NewHunt() {
   const flip = (k: keyof typeof pre, v: string) => setPre((p) => ({ ...p, [k]: p[k].includes(v) ? p[k].filter((x) => x !== v) : [...p[k], v] }));
   const presetText = [pre.stages.length && `Stage: ${pre.stages.join(", ")}`, pre.sizes.length && `People: ${pre.sizes.join(" or ")}`, pre.countries.length && `Based in: ${pre.countries.join(", ")}`].filter(Boolean).join(". ");
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => (d ? { ...d, [k]: v } : d));
+  // Competitors start from the Playbook (left out of every hunt); ones you add here go into it.
+  const [competitors, setCompetitors] = useState<string[]>([]);
+  const [findPhones, setFindPhones] = useState(false);
+  useEffect(() => { void api<Playbook>("/playbook").then((p) => setCompetitors(p.competitors.filter((c) => c.on).map((c) => c.domain ?? c.text))).catch(() => {}); }, []);
 
-  const makeDraft = async () => {
+  const makeDraft = async (text: string = prompt) => {
     setBusy("draft"); setErr(null);
     try {
-      const d = (await api<{ draft: Draft }>("/hunts/draft", { method: "POST", json: { prompt: presetText ? `${prompt.trim() || "Companies"}. ${presetText}.` : prompt } })).draft;
+      const d = (await api<{ draft: Draft }>("/hunts/draft", { method: "POST", json: { prompt: presetText ? `${text.trim() || "Companies"}. ${presetText}.` : text } })).draft;
       // What you picked always wins over what Claude Code read from the sentence.
       const bands = SIZES.filter((x) => pre.sizes.includes(x.label));
-      setDraft({ ...d, prompt: prompt.trim() || d.prompt,
+      setDraft({ ...d, prompt: text.trim() || d.prompt,
         stages: pre.stages.length ? pre.stages : d.stages, countries: pre.countries.length ? pre.countries : d.countries,
         employeesMin: bands.length ? Math.min(...bands.map((b) => b.min ?? 1)) : d.employeesMin,
         employeesMax: bands.length ? (bands.some((b) => b.max == null) ? null : Math.max(...bands.map((b) => b.max!))) : d.employeesMax });
@@ -67,11 +72,22 @@ export function NewHunt() {
     catch (e) { setErr(e instanceof ApiError ? e.message : "Your AI did not answer. Try again."); }
     finally { setBusy(null); }
   };
+  // ?q= from Ask (D15): put the sentence in the box and draft it, as if you typed it and pressed Draft.
+  const [params, setParams] = useSearchParams();
+  const handledQ = useRef<string | null>(null);
+  useEffect(() => {
+    const q = params.get("q")?.trim();
+    if (!q || handledQ.current === q) return;
+    handledQ.current = q;
+    setPrompt(q); setDraft(null);
+    setParams((p) => { p.delete("q"); return p; }, { replace: true });
+    void makeDraft(q);
+  }, [params]);
   const run = async () => {
     if (!draft) return;
     setBusy("run");
     try {
-      const r = await api<{ id: string }>("/hunts", { method: "POST", json: { ...draft, maxCompanies: size } });
+      const r = await api<{ id: string }>("/hunts", { method: "POST", json: { ...draft, maxCompanies: size, competitors, findPhones } });
       setHuntId(r.id); await refresh(); nav(`/app/companies?hunt=${r.id}`);
     } catch (e) { setErr(e instanceof ApiError ? e.message : "Could not start."); setBusy(null); }
   };
@@ -97,7 +113,7 @@ export function NewHunt() {
             <div style={{ position: "absolute", left: 12, right: 12, bottom: 10, display: "flex", alignItems: "center", gap: 8 }}>
               <span className="faint" style={{ fontSize: 12 }}>{me?.claude ? `Uses your ${me?.ai?.name ?? "Claude Code"} plan` : `${me?.ai?.name ?? "Your AI"} is not ready`}</span>
               <span className="spacer" />
-              <button className="btn md primary" disabled={(!prompt.trim() && !presetText) || busy !== null} onClick={makeDraft}>{busy === "draft" ? <Spinner /> : <IconSparkles size={14} />}{draft ? "Draft again" : "Draft the hunt"}<span className="kbd" style={{ color: "rgba(255,255,255,0.7)" }}>⌘↵</span></button>
+              <button className="btn md primary" disabled={(!prompt.trim() && !presetText) || busy !== null} onClick={() => makeDraft()}>{busy === "draft" ? <Spinner /> : <IconSparkles size={14} />}{draft ? "Draft again" : "Draft the hunt"}<span className="kbd" style={{ color: "rgba(255,255,255,0.7)" }}>⌘↵</span></button>
             </div>
           </div>
           {!draft && (
@@ -125,6 +141,7 @@ export function NewHunt() {
               <Chips label="Must have" hint="Checked on each company's own site. Fail one and it is left out. Each one is a column." values={draft.mustHaves} placeholder="Add a rule" tone="green"
                 onChange={(v) => { const old = new Map(draft.mustHaves.map((m, i) => [m, draft.mustLabels?.[i]])); setDraft((d) => (d ? { ...d, mustHaves: v, mustLabels: v.map((m) => old.get(m) ?? m.split(/\s+/).slice(0, 3).join(" ")) } : d)); }} />
               <Chips label="Nice to have" hint="Adds to the fit score. Never leaves anyone out." values={draft.niceToHaves} onChange={(v) => set("niceToHaves", v)} placeholder="Add a rule" />
+              <Chips label="Competitors" hint="Never shown as leads. Kept in your Playbook for every hunt." values={competitors} onChange={setCompetitors} placeholder="Add a name or website" tone="red" />
               <div style={{ display: "grid", gridTemplateColumns: "160px 1fr", gap: 16, padding: "14px 0", borderTop: "1px solid var(--border-light)" }}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 2 }}><span style={{ fontWeight: 600 }}>Stage</span><span className="faint" style={{ fontSize: 12 }}>Unknown stages are kept.</span></div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>{STAGES.map((s) => { const on = draft.stages.includes(s); return <button key={s} className={`tag ${on ? "green" : "outline"}`} style={{ cursor: "pointer", height: 26 }} onClick={() => set("stages", on ? draft.stages.filter((x) => x !== s) : [...draft.stages, s])}>{s}</button>; })}</div>
@@ -139,6 +156,19 @@ export function NewHunt() {
                 </div>
               </div>
               <Chips label="People" hint="Job titles of the person who would buy." values={draft.titles} onChange={(v) => set("titles", v)} placeholder="Add a title" tone="blue" />
+              <div style={{ display: "grid", gridTemplateColumns: "160px 1fr", gap: 16, padding: "14px 0", borderTop: "1px solid var(--border-light)" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 2 }}><span style={{ fontWeight: 600 }}>Contact details</span><span className="faint" style={{ fontSize: 12, lineHeight: 1.4 }}>What Scout looks up for each person.</span></div>
+                <div className="contact-opts">
+                  <div className="contact-opt"><Switch on disabled title="Always on" /><span className="contact-text"><b>Work email, checked twice</b><span className="faint">Hunter or Apollo finds it, ZeroBounce checks it · about 1 credit each</span></span></div>
+                  <div className="contact-opt"><Switch on disabled title="Always on" /><span className="contact-text"><b>LinkedIn profile</b><span className="faint">Comes with the email when Apollo has it · free</span></span><span className="contact-fixed">Always on</span></div>
+                  <div className={`contact-opt ${findPhones ? "warn" : ""}`} onClick={() => setFindPhones((v) => !v)} style={{ cursor: "pointer" }}>
+                    <Switch on={findPhones} onChange={setFindPhones} />
+                    <span className="contact-text"><b>Mobile phone numbers</b><span className="contact-cost">Costly: Apollo charges 8 more credits for each mobile it finds</span>
+                      {findPhones && <span className="contact-detail">That is up to 9 credits a person: 1 to look, 8 more when there is a number. With {size} companies and a few people at each, it adds up fast. Nothing more is charged when no number is found. Numbers arrive a few minutes after the emails.</span>}
+                    </span>
+                  </div>
+                </div>
+              </div>
               {draft.provider && (
                 <Chips label={draft.provider.label} hint={`${draft.provider.question} Scout looks for these on each site, and adds any new one it finds.`} placeholder="Add a provider"
                   values={draft.provider.known.map((k) => k.name)}

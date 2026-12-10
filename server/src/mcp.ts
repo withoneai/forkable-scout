@@ -26,6 +26,11 @@ export async function userForToken(token: string | undefined | null): Promise<st
   const r = await one<{ user_id: string }>("update cli_tokens set last_used = now() where hash = $1 returning user_id", [sha(token)]);
   return r?.user_id ?? null;
 }
+/** The name a token was made for ("Claude Code", "Scout CLI on …"), shown on the chats it starts. */
+export async function tokenName(token: string | undefined | null): Promise<string | null> {
+  if (!token?.startsWith("sc_")) return null;
+  return (await one<{ name: string }>("select name from cli_tokens where hash = $1", [sha(token)]))?.name ?? null;
+}
 export function pkceOk(verifier: string, challenge: string) { return createHash("sha256").update(verifier).digest("base64url") === challenge; }
 
 const READ = { readOnlyHint: true, openWorldHint: false };
@@ -105,7 +110,7 @@ function columnLines(c: CompanyRow, h: HuntRow, cols: Column[], quotes: boolean)
   return out;
 }
 async function huntFor(userId: string, id: unknown): Promise<HuntRow> {
-  const h = await one<HuntRow>("select * from hunts where id = $1 and user_id = $2", [String(id ?? ""), userId]);
+  const h = await one<HuntRow>("select * from hunts where id = $1 and user_id = $2 and deleted_at is null", [String(id ?? ""), userId]);
   if (!h) throw new Error((await one("select 1 from hunts where user_id = $1", [userId])) ? "No hunt with that id. list_hunts shows the ids." : NO_HUNTS);
   return h;
 }
@@ -118,7 +123,7 @@ async function peopleOf(companyIds: string[]): Promise<Map<string, PersonRow[]>>
 }
 const COMPANY_ORDER = "case co.status when 'passed' then 0 when 'unclear' then 1 when 'error' then 2 when 'judging' then 3 when 'reading' then 4 when 'found' then 5 else 6 end, co.fit desc nulls last, co.created_at";
 
-async function runTool(userId: string, name: string, args: Record<string, unknown>): Promise<string> {
+async function runTool(userId: string, name: string, args: Record<string, unknown>, agentName: string | null = null): Promise<string> {
   if (name === "list_hunts") {
     const rows = (await q<{ id: string; name: string; prompt: string; created_at: Date; companies: string; passed: string; unclear: string; people: string; emails: string; run_status: string | null; run_phase: string | null; started_at: Date | null; finished_at: Date | null; run_error: string | null }>(
       `select h.id, h.name, h.prompt, h.created_at,
@@ -129,7 +134,7 @@ async function runTool(userId: string, name: string, args: Record<string, unknow
          (select count(*) from people where hunt_id = h.id and email is not null) emails,
          r.status run_status, r.phase run_phase, r.started_at, r.finished_at, r.error run_error
        from hunts h left join lateral (select * from runs where hunt_id = h.id order by started_at desc limit 1) r on true
-       where h.user_id = $1 order by h.created_at desc`, [userId])).rows;
+       where h.user_id = $1 and h.deleted_at is null order by h.created_at desc`, [userId])).rows;
     if (!rows.length) return NO_HUNTS;
     return rows.map((r) => {
       const run = !r.run_status ? "never run" : r.run_status === "running" ? `running now (${r.run_phase})` : `last run ${r.run_status === "done" ? "finished" : r.run_status} ${ago(r.finished_at ?? r.started_at)}${r.run_error ? `: ${clip(r.run_error, 120)}` : ""}`;
@@ -178,7 +183,7 @@ async function runTool(userId: string, name: string, args: Record<string, unknow
     const w = words(args.query);
     const status = String(args.status ?? "fits");
     const params: unknown[] = [userId];
-    const where = ["co.user_id = $1"];
+    const where = ["co.user_id = $1", "h.deleted_at is null"];
     if (args.hunt_id) { params.push(String(args.hunt_id)); where.push(`co.hunt_id = $${params.length}`); }
     if (status === "passed" || status === "unclear" || status === "left_out") { params.push(status === "unclear" ? ["unclear", "error"] : [status]); where.push(`co.status = any($${params.length})`); }
     else if (status !== "any") where.push("co.status in ('passed','unclear','error')");
@@ -218,7 +223,7 @@ async function runTool(userId: string, name: string, args: Record<string, unknow
   if (name === "search_people") {
     const w = words(args.query);
     const params: unknown[] = [userId];
-    const where = ["p.user_id = $1"];
+    const where = ["p.user_id = $1", "h.deleted_at is null"];
     if (args.hunt_id) { params.push(String(args.hunt_id)); where.push(`p.hunt_id = $${params.length}`); }
     if (args.with_email === true) where.push("p.email is not null");
     for (const x of w) { params.push(x); where.push(`concat_ws(' ', p.first_name, p.last_name, p.title, p.seniority, p.department, p.email, co.name, co.domain, co.sells, h.name) ilike $${params.length}`); }
@@ -237,11 +242,11 @@ async function runTool(userId: string, name: string, args: Record<string, unknow
   if (name === "ask") {
     const question = String(args.question ?? "").trim().slice(0, 2000);
     if (!question) throw new Error("Ask a question.");
-    const h = args.hunt_id ? await huntFor(userId, args.hunt_id) : await one<HuntRow>("select * from hunts where user_id = $1 order by created_at desc limit 1", [userId]);
+    const h = args.hunt_id ? await huntFor(userId, args.hunt_id) : await one<HuntRow>("select * from hunts where user_id = $1 and deleted_at is null order by created_at desc limit 1", [userId]);
     if (!h) return NO_HUNTS;
     // What the person would see on the Passed and Unclear tabs, best fits first; the chat can ask for the rest.
     const ids = (await q<{ id: string }>("select id from companies where hunt_id = $1 and status in ('passed','unclear','error') order by fit desc nulls last, created_at limit 80", [h.id])).rows.map((r) => r.id);
-    const r = await chatTurn(userId, h, question, { view: { ids, label: "the Passed and Unclear tabs", sort: "fit" } });
+    const r = await chatTurn(userId, h, question, { view: { ids, label: "the Passed and Unclear tabs", sort: "fit" }, source: agentName ?? "An AI app" });
     if (r.error) throw new Error(r.error);
     const cites = r.citations.length ? `\n\nSources:\n${r.citations.map((c) => `[${c.n}] ${c.name} (${c.domain}) [${c.companyId}]`).join("\n")}` : "";
     const ideas = r.proposals.map((p) => p.kind === "add_column" ? `add a column "${p.label}" (${p.question})` : p.kind === "show" ? `show only: ${p.label}` : p.kind === "sort" ? `sort by ${p.by}` : p.kind === "run_again" ? "run the hunt again" : `${p.kind.replace("_", " ")} for ${p.ids.length} ${p.ids.length === 1 ? "company" : "companies"}`);
@@ -259,7 +264,7 @@ async function runTool(userId: string, name: string, args: Record<string, unknow
 }
 
 /** One JSON-RPC message, answered. */
-export async function handleMcp(userId: string, msg: { jsonrpc: string; id?: number | string; method: string; params?: Record<string, unknown> }) {
+export async function handleMcp(userId: string, msg: { jsonrpc: string; id?: number | string; method: string; params?: Record<string, unknown> }, agentName: string | null = null) {
   const ok = (result: unknown) => ({ jsonrpc: "2.0", id: msg.id, result });
   switch (msg.method) {
     case "initialize": return ok({ protocolVersion: (msg.params?.protocolVersion as string) ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "scout", version: VERSION },
@@ -269,7 +274,7 @@ export async function handleMcp(userId: string, msg: { jsonrpc: string; id?: num
     case "tools/list": return ok({ tools: TOOLS });
     case "tools/call": {
       const name = String(msg.params?.name ?? "");
-      try { return ok({ content: [{ type: "text", text: await runTool(userId, name, (msg.params?.arguments ?? {}) as Record<string, unknown>) }] }); }
+      try { return ok({ content: [{ type: "text", text: await runTool(userId, name, (msg.params?.arguments ?? {}) as Record<string, unknown>, agentName) }] }); }
       catch (e) { return ok({ content: [{ type: "text", text: (e as Error).message }], isError: true }); }
     }
     default: return msg.id === undefined ? null : { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Unknown method ${msg.method}` } };

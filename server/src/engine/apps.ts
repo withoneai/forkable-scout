@@ -18,6 +18,8 @@ export interface Page { url: string; markdown: string; links: string[] }
 export interface FoundPerson {
   firstName: string | null; lastName: string | null; title: string | null; seniority: string | null; department: string | null;
   linkedin: string | null; email: string | null; emailConfidence: number | null; emailVerified: boolean; source: string;
+  /** The company's LinkedIn page, when Apollo's answer about this person included it (no extra call). */
+  orgLinkedin?: string | null;
 }
 export type Check = { status: "valid" | "invalid" | "catch_all" | "unknown"; detail: string | null };
 
@@ -30,6 +32,8 @@ export const ACTIONS = {
   firecrawlSearch: "conn_mod_def::GJ2dPF9ibb0::W3SEmo9KREuvE1qqrbDSpg",
   apolloPeople: "conn_mod_def::GJz2AmtsIH8::-KnLbk4nSHurCgEJXsodwA",
   apolloMatch: "conn_mod_def::GJz1-5Pqiyg::USYoxmHNRM2-z8l50tKI_w",
+  /** GET /api/v1/webhook_result/{requestId}: the answer to a phone lookup made with poll_only (0 credits). */
+  apolloPollResult: "conn_mod_def::GOTIWOEYrOA::wtAKbmG6QQq35EmnakbzCw",
   hunterDomain: "conn_mod_def::GKHsq6FmWMA::C-7oeOcBR4OdY0XWCKWglQ",
   hunterVerify: "conn_mod_def::GKHsrEOOBQg::cV6dy4XITlSBL97UlSc3QQ",
   zeroBounceValidate: "conn_mod_def::GMzU1XEB08A::LcXqwoxDRcqvJBN07O5LNg",
@@ -41,9 +45,11 @@ export const JOBS = {
   read: ["firecrawl"],
   people: ["apollo", "hunter"],
   check: ["zero-bounce", "hunter"],
+  send: ["gmail"],
+  crm: ["hubspot", "attio"],
 } as const;
 export type Job = keyof typeof JOBS;
-export const JOB_LABELS: Record<Job, string> = { find: "Finds companies", read: "Reads their sites", people: "Finds people and emails", check: "Checks emails" };
+export const JOB_LABELS: Record<Job, string> = { find: "Finds companies", read: "Reads their sites", people: "Finds people and emails", check: "Checks emails", send: "Sends the emails you write", crm: "Gets your leads into your CRM" };
 
 /** Apps that refused for the rest of this server's life (plan, credits). Keyed by user + platform. */
 const benched = new Map<string, string>();
@@ -197,12 +203,22 @@ export const specificDomains = (domains: string[]) => domains.filter((d) => !SHA
 /** A vendor's domains as one pattern, so "plaid.com" matches cdn.plaid.com but not notplaid.com. */
 export const vendorPattern = (v: Vendor) => { const d = specificDomains(v.domains); return d.length ? new RegExp(`(^|[^a-z0-9-])(${d.map(escapeRe).join("|")})([^a-z0-9-]|$)`, "i") : null; };
 
+/** The company's own LinkedIn page, from the links on its site (free: no extra call). */
+export function linkedinFrom(links: string[]): string | null {
+  for (const l of links) {
+    const m = l.match(/^https?:\/\/([a-z]{2,3}\.)?(www\.)?linkedin\.com\/(company|school|showcase)\/([^/?#]+)/i);
+    if (m) return `https://www.linkedin.com/${m[3]!.toLowerCase()}/${decodeURIComponent(m[4]!)}`;
+  }
+  return null;
+}
+
 /**
- * Reads up to two pages per company: the homepage and the one page the hunt cares about most
- * (its page hints, e.g. "integrations" or "security"). Both come back with their code, so a
- * provider that only shows up as an embed script (Plaid Link, Merge Link...) is still caught.
+ * Reads up to four pages per company: the homepage and the three pages the hunt cares about most
+ * (its page hints, e.g. "integrations" or "security", then integrations/partners pages, then
+ * docs). Each comes back with its code, so a provider that only shows up as an embed script
+ * (Plaid Link, Merge Link...) is still caught. About 2 more Firecrawl credits a company than 0.5.
  */
-export async function readSite(ctx: Ctx, url: string, hints: string[] = [], vendors: Vendor[] = []): Promise<{ pages: Page[]; reader: string | null; vendor: { name: string; url: string } | null }> {
+export async function readSite(ctx: Ctx, url: string, hints: string[] = [], vendors: Vendor[] = []): Promise<{ pages: Page[]; reader: string | null; vendor: { name: string; url: string } | null; linkedin: string | null }> {
   const hintRes = hints.length ? [new RegExp(hints.map(escapeRe).join("|"), "i"), ...PAGE_HINTS] : PAGE_HINTS;
   for (const c of appsFor(ctx, "read")) {
     if (c.platform !== "firecrawl") continue;
@@ -226,8 +242,14 @@ export async function readSite(ctx: Ctx, url: string, hints: string[] = [], vend
     // requires apps to say so). Read one only when the pages so far do not answer the question.
     const privacyIn = (ls: string[]) => ls.filter((l) => { try { return sameSite(l, url) && /subprocessor|privacy/i.test(new URL(l).pathname); } catch { return false; } }).sort((a, b) => (/subprocessor/i.test(b) ? 1 : 0) - (/subprocessor/i.test(a) ? 1 : 0) || a.length - b.length)[0];
     const named = () => vendor != null || pages.some((p) => vendors.some((v) => new RegExp(`\\b${escapeRe(v.name)}\\b`, "i").test(p.markdown)));
-    if (picks[0]) {
-      const page = await scrape(ctx, c, picks[0], true, vendors);
+    // Each hint group gives one page; a second page from the hunt's own hints when there is room.
+    if (hints.length) {
+      const re = hintRes[0]!;
+      const more = links.filter((l) => { try { return re.test(new URL(l).pathname) && !/blog|news|vs-|compare|legal|privacy|terms/i.test(l); } catch { return false; } }).sort((a, b) => a.length - b.length).find((l) => !picks.includes(l) && l.replace(/\/$/, "") !== url.replace(/\/$/, ""));
+      if (more && picks.length < 3) picks.splice(1, 0, more);
+    }
+    for (const pick of picks.slice(0, 3)) {
+      const page = await scrape(ctx, c, pick, true, vendors);
       if (page) { pages.push(page); vendor = vendor ?? page.vendor ?? null; }
     }
     if (vendors.length && !named()) {
@@ -240,9 +262,9 @@ export async function readSite(ctx: Ctx, url: string, hints: string[] = [], vend
       const page = privacy ? await scrape(ctx, c, privacy, true, vendors) : null;
       if (page) { pages.push(page); vendor = vendor ?? page.vendor ?? null; }
     }
-    return { pages, reader: c.platform, vendor };
+    return { pages, reader: c.platform, vendor, linkedin: linkedinFrom([...links, ...pages.flatMap((p) => p.links)]) };
   }
-  return { pages: [], reader: null, vendor: null };
+  return { pages: [], reader: null, vendor: null, linkedin: null };
 }
 
 /**
@@ -273,13 +295,15 @@ const sameSite = (l: string, base: string) => { try { return new URL(l).hostname
 async function scrape(ctx: Ctx, c: Connection, url: string, withHtml: boolean, vendors: Vendor[] = []): Promise<(Page & { vendor?: { name: string; url: string } | null }) | null> {
   const cached = await one<{ url: string; markdown: string; links: string[] }>("select url, markdown, links from pages where url = $1 and fetched_at > now() - interval '7 days'", [url]).catch(() => null);
   if (cached && (!withHtml || !vendors.length)) return { url: cached.url, markdown: cached.markdown, links: cached.links ?? [] };
-  const r = await run(ctx, c, ACTIONS.firecrawlScrape, "Firecrawl · Read page", { url, formats: withHtml ? ["markdown", "links", "rawHtml"] : ["markdown", "links"], onlyMainContent: true, maxAge: 604800000 });
+  const r = await run(ctx, c, ACTIONS.firecrawlScrape, "Firecrawl · Read page", { url, formats: withHtml ? ["markdown", "links", "rawHtml"] : ["markdown", "links"], onlyMainContent: true, maxAge: 604800000, timeout: 60000 });
   if (!r.ok) return null;
   const d = (r.data as { data?: { markdown?: string; links?: string[]; rawHtml?: string; metadata?: { sourceURL?: string; url?: string } } })?.data;
   if (!d?.markdown) return null;
   const pageUrl = d.metadata?.url ?? d.metadata?.sourceURL ?? url;
   const hit = d.rawHtml ? vendors.find((v) => vendorPattern(v)?.test(d.rawHtml!)) : undefined;
-  return { url: pageUrl, markdown: d.markdown, links: d.links ?? [], vendor: hit ? { name: hit.name, url: pageUrl } : null };
+  // LinkedIn links sit in the footer, which "main content" leaves out of the links: read them from the page's code.
+  const inHtml = d.rawHtml ? (d.rawHtml.match(/https?:\/\/([a-z]{2,3}\.)?(www\.)?linkedin\.com\/(company|school|showcase)\/[^"'\s<>?#]+/gi) ?? []) : [];
+  return { url: pageUrl, markdown: d.markdown, links: [...(d.links ?? []), ...inHtml.filter((l) => !(d.links ?? []).includes(l)).slice(0, 3)], vendor: hit ? { name: hit.name, url: pageUrl } : null };
 }
 
 // ---------- find people (and their emails) ----------
@@ -305,6 +329,7 @@ export async function findPeople(ctx: Ctx, domain: string, titles: string[], max
           firstName: person?.first_name ?? p.firstName, lastName: person?.last_name ?? null, title: person?.title ?? p.title,
           seniority: person?.seniority ?? null, department: (person?.departments ?? [])[0] ?? null, linkedin: person?.linkedin_url ?? null,
           email: person?.email ?? null, emailConfidence: null, emailVerified: person?.email_status === "verified", source: "apollo",
+          orgLinkedin: typeof person?.organization?.linkedin_url === "string" ? person.organization.linkedin_url : null,
         });
       }
       if (people.length) return { people, source: "apollo" };
@@ -363,4 +388,59 @@ export async function checkEmail(ctx: Ctx, email: string, skip?: string): Promis
     }
   }
   return null;
+}
+
+// ---------- phone numbers (Apollo, only when you ask) ----------
+
+export type PhoneAnswer = { status: "found" | "finding" | "none" | "failed"; phone: string | null; requestId: string | null; detail: string | null };
+type ApolloPhone = { sanitized_number?: string; raw_number?: string; type?: string | null; type_cd?: string | null; status?: string; status_cd?: string };
+/** The best number in Apollo's list: a mobile first, then any valid one. */
+const bestPhone = (list: ApolloPhone[] | undefined): string | null => {
+  const ok = (list ?? []).filter((p) => (p.sanitized_number || p.raw_number) && !/invalid/i.test(p.status_cd ?? p.status ?? ""));
+  const mobile = ok.find((p) => /mobile/i.test(p.type_cd ?? p.type ?? ""));
+  const p = mobile ?? ok[0];
+  return p ? (p.sanitized_number || p.raw_number || null) : null;
+};
+
+/**
+ * Ask Apollo for a person's mobile number. Apollo charges 1 credit, plus 8 when it finds a mobile.
+ * It answers later: with poll_only, Scout keeps the request id and asks again (0 credits) until the
+ * number is ready, so no public webhook is needed.
+ */
+export async function revealPhone(ctx: Ctx, who: { email: string | null; firstName: string | null; lastName: string | null; domain: string; linkedin: string | null }): Promise<PhoneAnswer> {
+  const c = ctx.conns.find((x) => x.platform === "apollo" && !benched.has(`${ctx.userId}:${x.key}`));
+  if (!c) return { status: "failed", phone: null, requestId: null, detail: "Connect Apollo in One to find phone numbers." };
+  const query: Record<string, string> = { reveal_phone_number: "true", poll_only: "true", reveal_personal_emails: "false" };
+  if (who.email) query.email = who.email;
+  if (who.linkedin) query.linkedin_url = who.linkedin;
+  if (who.firstName) query.first_name = who.firstName;
+  if (who.lastName) query.last_name = who.lastName;
+  query.domain = who.domain;
+  const r = await run(ctx, c, ACTIONS.apolloMatch, "Apollo · Find a mobile number", undefined, query);
+  if (!r.ok) return { status: "failed", phone: null, requestId: null, detail: lasting(r) ?? (r.error ? String(r.error).slice(0, 200) : `Apollo answered ${r.status}`) };
+  const d = (r.data ?? {}) as { person?: { phone_numbers?: ApolloPhone[] } | null; request_id_str?: string; phone_enrichment?: { status?: string } };
+  const now = bestPhone(d.person?.phone_numbers);
+  if (now) return { status: "found", phone: now, requestId: null, detail: null };
+  if (!d.person) return { status: "none", phone: null, requestId: null, detail: "Apollo doesn't know this person." };
+  const st = String(d.phone_enrichment?.status ?? "");
+  if (st === "pending" && d.request_id_str) return { status: "finding", phone: null, requestId: String(d.request_id_str), detail: null };
+  return { status: "none", phone: null, requestId: null, detail: st ? `Apollo: ${st.replace(/_/g, " ")}` : "Apollo has no number for this person." };
+}
+
+/** Ask again for a phone lookup Apollo is still working on (0 credits). */
+export async function pollPhone(ctx: Ctx, requestId: string): Promise<PhoneAnswer> {
+  const c = ctx.conns.find((x) => x.platform === "apollo");
+  if (!c) return { status: "failed", phone: null, requestId, detail: "Apollo is no longer connected." };
+  const r = await gate(c.platform, () => call(ctx.userId, null, c, { platform: "apollo", actionId: ACTIONS.apolloPollResult, method: "GET", path: "/api/v1/webhook_result/{{requestId}}", pathParams: { requestId }, label: "Apollo · Is the number ready?" }));
+  const text = `${r.error ?? ""} ${JSON.stringify(r.data ?? "").slice(0, 600)}`;
+  if (!r.ok) {
+    if (/RESULT_PENDING/i.test(text) || r.status === 429) return { status: "finding", phone: null, requestId, detail: null };
+    return { status: "failed", phone: null, requestId, detail: /EXPIRED/i.test(text) ? "Apollo's answer expired." : `Apollo answered ${r.status}` };
+  }
+  const d = (r.data ?? {}) as { webhook_status?: string; webhook_result?: { people?: { phone_numbers?: ApolloPhone[]; status?: string }[] } };
+  if (d.webhook_status === "in_progress") return { status: "finding", phone: null, requestId, detail: null };
+  const phone = bestPhone((d.webhook_result?.people ?? []).flatMap((p) => p.phone_numbers ?? []));
+  if (phone) return { status: "found", phone, requestId, detail: null };
+  if (d.webhook_status === "failed") return { status: "failed", phone: null, requestId, detail: "Apollo couldn't finish the lookup." };
+  return { status: "none", phone: null, requestId, detail: "Apollo has no mobile for this person." };
 }

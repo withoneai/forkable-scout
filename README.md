@@ -1,7 +1,8 @@
 # Scout
 
 Find companies that fit, the people who own the problem, and emails you can trust.
-Every call runs on **your own** accounts through One Connect, read only, and your own
+Every call runs on **your own** accounts through One Connect (research apps read only; Gmail,
+HubSpot and Attio only when you press Send or Push), and your own
 Claude Code, Codex or Gemini CLI subscription does the reading, with every tool turned off.
 Leads stay on your computer in `~/.scout`.
 
@@ -21,7 +22,8 @@ pnpm dev            # server on :52390, app on http://localhost:5690
 Then open http://localhost:5690 and press **Open Scout**:
 
 1. **Create my Connect app.** Runs `one connect create` on `one.connect.ts` (Exa, Firecrawl,
-   Apollo, Hunter, ZeroBounce, all read only). Approve it in the browser; the CLI writes the
+   Apollo, Hunter, ZeroBounce read only; Gmail, HubSpot, Attio read and write, all optional).
+   Approve it in the browser; the CLI writes the
    app's ids to `.env`.
 2. **Paste the client secret and the Connect key** shown once on that page. They go to your
    macOS Keychain, never to a file.
@@ -42,7 +44,7 @@ and one of Claude Code (`claude`), Codex (`codex login`) or Gemini CLI (`gemini`
 
 If an app refuses for a lasting reason (no API on your plan, out of credits, outside your
 grant), Scout sets it aside for the run and uses the next one. Every call is on the
-**Activity** screen.
+**Logs** screen.
 
 ## Your own columns
 

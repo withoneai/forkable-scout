@@ -9,10 +9,14 @@ import { Start } from "./screens/Start";
 import { Setup } from "./screens/Setup";
 import { Companies } from "./screens/Companies";
 import { People } from "./screens/People";
-import { Review } from "./screens/Review";
+import { Pipeline } from "./screens/Review";
+import { Playbook } from "./screens/Playbook";
 import { NewHunt } from "./screens/NewHunt";
 import { Activity, Sources } from "./screens/Sources";
 import { Agents } from "./screens/Agents";
+import { Chats } from "./screens/Chats";
+import { YourData } from "./screens/YourData";
+import { PitchPage } from "./screens/Pitch";
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -38,13 +42,25 @@ function AppRoutes() {
         <Route index element={<Navigate to="companies" replace />} />
         <Route path="companies" element={<Companies />} />
         <Route path="people" element={<People />} />
-        <Route path="review" element={<Review />} />
+        <Route path="pipeline" element={<Pipeline />} />
+        <Route path="review" element={<KeepQuery to="/app/pipeline" />} />
         <Route path="hunts/new" element={<NewHunt />} />
         <Route path="sources" element={<Sources />} />
-        <Route path="activity" element={<Activity />} />
+        <Route path="logs" element={<Activity />} />
+        <Route path="activity" element={<KeepQuery to="/app/logs" />} />
+        <Route path="playbook" element={<Playbook />} />
         <Route path="agents" element={<Agents />} />
+        <Route path="chats" element={<Chats />} />
+        <Route path="data" element={<YourData />} />
+        <Route path="pitch" element={<PitchPage />} />
         <Route path="*" element={<Navigate to="companies" replace />} />
       </Route>
     </Routes>
   );
+}
+
+/** An old address (Review, Activity) that moved: go to the new one, keeping ?hunt=. */
+function KeepQuery({ to }: { to: string }) {
+  const loc = useLocation();
+  return <Navigate to={`${to}${loc.search}`} replace />;
 }

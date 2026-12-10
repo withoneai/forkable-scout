@@ -12,9 +12,16 @@ import { connections, edge, getOneConnect, titleOf } from "./one.js";
 import { benchedReason, clearBench, JOB_LABELS, JOBS, type Job } from "./engine/apps.js";
 import { DRAFT_SYSTEM, draftUser, type Draft } from "./engine/prompts.js";
 import { findPeopleFor, newId, startFill, startRun, stopRun, stageOf, type HuntRow } from "./engine/run.js";
-import { KNOWN, MAX_AI_COLUMNS, TYPES, IDEAS_SYSTEM, aiColumns, columnsOf, dropCells, slug, type Column, type ColumnType, type KnownField } from "./engine/columns.js";
+import { KNOWN, MANUAL_TYPES, MAX_AI_COLUMNS, TYPES, IDEAS_SYSTEM, aiColumns, cleanValue, columnsOf, dropCells, slug, type Column, type ColumnType, type Extra, type KnownField } from "./engine/columns.js";
+import { dataRoutes, trashColumn } from "./data.js";
+import { extraRoutes } from "./extras.js";
+import { mailRoutes } from "./mail.js";
+import { crmRoutes } from "./crm.js";
+import { playbookRoutes } from "./playbook.js";
+import { addItem } from "./engine/learn.js";
 import { chatRoutes } from "./chat.js";
-import { AGENTS, agentStatus, handleMcp, installAgent, mintToken, pkceOk, sha, userForToken, type Agent } from "./mcp.js";
+import { adopt } from "./owners.js";
+import { AGENTS, agentStatus, handleMcp, installAgent, mintToken, pkceOk, sha, tokenName, userForToken, type Agent } from "./mcp.js";
 
 type Env = { Variables: { sid: string; bearer: string | null } };
 export const app = new Hono<Env>();
@@ -61,11 +68,19 @@ async function userFor(c: Context<Env>): Promise<string> {
   return id;
 }
 
+/** This browser's user if it has one. Looking never makes a new one: only signing in does. */
+async function sessionUser(c: Context<Env>): Promise<string | null> {
+  const sid = c.get("sid");
+  if (!sid) return null;
+  return (await one<{ user_id: string }>("update sessions set last_seen_at = now() where sid = $1 returning user_id", [sid]))?.user_id ?? null;
+}
+
 async function signedIn(c: Context<Env>): Promise<string | null> {
   const bearer = c.get("bearer");
   if (bearer) return userForToken(bearer);
-  const uid = await userFor(c);
-  if (TRANSPORT === "cli") return uid;
+  if (TRANSPORT === "cli") return userFor(c);
+  const uid = await sessionUser(c);
+  if (!uid) return null;
   const cu = await one("select 1 from connect_users where user_id = $1", [uid]);
   return cu ? uid : null;
 }
@@ -110,8 +125,13 @@ app.post("/api/ai", async (c) => {
 });
 
 app.post("/api/signout", async (c) => {
-  const uid = await userFor(c);
-  await q("delete from connect_users where user_id = $1", [uid]);
+  const uid = await sessionUser(c);
+  // Signing out forgets this browser and the app sign-in. Your hunts stay: signing in again with
+  // the same One account brings them back.
+  if (uid) {
+    await q("delete from connect_users where user_id = $1", [uid]);
+    await q("delete from sessions where sid = $1", [c.get("sid")]);
+  }
   deleteCookie(c, SID, { path: "/" });
   return c.json({ ok: true });
 });
@@ -203,8 +223,9 @@ app.get("/api/one/callback", async (c) => {
     clearBench(uid);
     try {
       const p = await profileOf(oc, uid);
-      await q("update users set one_user_id = $2, name = coalesce($3, name), email = coalesce($4, email), avatar_url = coalesce($5, avatar_url) where id = $1", [uid, p.oneUserId, p.name, p.email, p.avatar]);
-    } catch { /* the profile is a nicety */ }
+      await q("update users set name = coalesce($2, name), email = coalesce($3, email), avatar_url = coalesce($4, avatar_url) where id = $1", [uid, p.name, p.email, p.avatar]);
+      await adopt(uid, p.oneUserId);
+    } catch (e) { console.error("[scout] sign-in profile:", (e as Error).message); }
     return c.redirect(`${UI_URL}/app`, 302);
   }
   return c.redirect(`${UI_URL}/start?one_connect=${result.outcome}`, 302);
@@ -225,9 +246,10 @@ app.get("/api/one/hosted", async (c) => {
     const r = await edge(uid, "/me");
     if (r.ok) {
       const w = (await r.json()) as { user?: { id?: string; name?: string; email?: string } };
-      await q("update users set one_user_id = coalesce($2, one_user_id), name = coalesce($3, name), email = coalesce($4, email) where id = $1", [uid, w.user?.id ?? null, w.user?.name ?? null, w.user?.email?.toLowerCase() ?? null]);
+      await q("update users set name = coalesce($2, name), email = coalesce($3, email) where id = $1", [uid, w.user?.name ?? null, w.user?.email?.toLowerCase() ?? null]);
+      await adopt(uid, w.user?.id);
     }
-  } catch { /* the profile is a nicety */ }
+  } catch (e) { console.error("[scout] sign-in profile:", (e as Error).message); }
   return c.redirect(`${UI_URL}/app`, 302);
 });
 
@@ -277,13 +299,13 @@ app.post("/api/hunts/draft", async (c) => {
 app.get("/api/hunts", async (c) => {
   const uid = await requireUser(c);
   const rows = (await q(`select h.*, (select count(*) from companies where hunt_id = h.id and status = 'passed') passed,
-    (select count(*) from people where hunt_id = h.id and email is not null) emails from hunts h where user_id = $1 order by created_at desc`, [uid])).rows;
+    (select count(*) from people where hunt_id = h.id and email is not null) emails from hunts h where user_id = $1 and deleted_at is null order by created_at desc`, [uid])).rows;
   return c.json({ hunts: rows.map((r) => ({ ...r, columns: columnsOf(r as unknown as HuntRow) })) });
 });
 
 app.post("/api/hunts", async (c) => {
   const uid = await requireUser(c);
-  const b = (await c.req.json()) as Partial<Draft> & { maxCompanies?: number; leaveOut?: string[] };
+  const b = (await c.req.json()) as Partial<Draft> & { maxCompanies?: number; leaveOut?: string[]; competitors?: string[]; findPhones?: boolean };
   if (!b.prompt?.trim()) throw fail(400, "Say who you want to find.");
   const id = newId("hunt");
   const arr = (v: unknown) => (Array.isArray(v) ? v.map(String).map((s) => s.trim()).filter(Boolean) : []);
@@ -299,13 +321,19 @@ app.post("/api/hunts", async (c) => {
     [id, uid, (b.name || "New hunt").slice(0, 60), b.prompt.trim(), arr(b.countries), arr(b.stages), b.employeesMin ?? null, b.employeesMax ?? null,
      must, arr(b.niceToHaves), arr(b.titles), arr(b.leaveOut), arr(b.queries).slice(0, 6), Math.max(5, Math.min(100, b.maxCompanies ?? 25)),
      must.map((m, i) => labels[i] || m.split(/\s+/).slice(0, 3).join(" ")), provider ? JSON.stringify(provider) : null, JSON.stringify(extract), arr(b.pageHints).map((h) => h.toLowerCase()).slice(0, 4)]);
+  if (b.findPhones) await q("update hunts set find_phones = true where id = $1", [id]);
+  // Competitors typed on New hunt go to your Playbook: kept out of this hunt and every later one.
+  for (const name of arr(b.competitors).slice(0, 40)) await addItem(uid, "competitor", name, { source: "From New hunt" });
   const runId = await startRun(uid, id);
   return c.json({ id, runId });
 });
 
+/** Deleting a hunt moves it to Recently deleted for 30 days (Your data), with everything in it. */
 app.delete("/api/hunts/:id", async (c) => {
   const uid = await requireUser(c);
-  await q("delete from hunts where id = $1 and user_id = $2", [c.req.param("id"), uid]);
+  const running = await one<{ id: string }>("select id from runs where hunt_id = $1 and status = 'running' limit 1", [c.req.param("id")]);
+  if (running) stopRun(running.id);
+  await q("update hunts set deleted_at = now() where id = $1 and user_id = $2", [c.req.param("id"), uid]);
   return c.json({ ok: true });
 });
 
@@ -313,7 +341,8 @@ app.post("/api/hunts/:id/run", async (c) => {
   const uid = await requireUser(c);
   const h = await one("select id from hunts where id = $1 and user_id = $2", [c.req.param("id"), uid]);
   if (!h) throw fail(404, "No such hunt.");
-  return c.json({ runId: await startRun(uid, c.req.param("id")) });
+  const b = (await c.req.json().catch(() => ({}))) as { size?: number };
+  return c.json({ runId: await startRun(uid, c.req.param("id"), typeof b.size === "number" ? b.size : undefined) });
 });
 
 app.post("/api/hunts/:id/people", async (c) => {
@@ -327,18 +356,19 @@ app.post("/api/hunts/:id/people", async (c) => {
 // ---------- your columns ----------
 
 async function huntOf(uid: string, id: string): Promise<HuntRow> {
-  const h = await one<HuntRow>("select * from hunts where id = $1 and user_id = $2", [id, uid]);
+  const h = await one<HuntRow>("select * from hunts where id = $1 and user_id = $2 and deleted_at is null", [id, uid]);
   if (!h) throw fail(404, "No such hunt.");
   return h;
 }
 const saveColumns = (id: string, cols: Column[]) => q("update hunts set columns = $2, column_ideas = null where id = $1", [id, JSON.stringify(cols)]);
 const cleanType = (t: unknown): ColumnType => (TYPES.includes(t as ColumnType) ? (t as ColumnType) : "text");
+const cleanOptions = (o: unknown) => [...new Set((Array.isArray(o) ? o : []).map((x) => String(x).trim().slice(0, 40)).filter(Boolean))].slice(0, 20);
 
 /** Add a column: an "already known" one shows at once; an AI one starts filling every company now. */
 app.post("/api/hunts/:id/columns", async (c) => {
   const uid = await requireUser(c);
   const h = await huntOf(uid, c.req.param("id"));
-  const b = (await c.req.json()) as { known?: string; label?: string; question?: string; type?: string };
+  const b = (await c.req.json()) as { known?: string; label?: string; question?: string; type?: string; options?: string[]; manual?: boolean; fill?: "all" | "try5" | "new" | "none" };
   const cols = columnsOf(h);
   let col: Column;
   if (b.known) {
@@ -348,17 +378,25 @@ app.post("/api/hunts/:id/columns", async (c) => {
     col = { id: `k_${b.known}`, label: k.label, question: k.question, type: k.type, known: b.known as KnownField };
   } else {
     const label = (b.label ?? "").trim().slice(0, 40), question = (b.question ?? "").trim().slice(0, 300);
+    const type = cleanType(b.type);
+    const manual = !!b.manual || MANUAL_TYPES.includes(type);
+    const options = cleanOptions(b.options);
     if (!label) throw fail(400, "Give the column a name.");
-    if (question.length < 6) throw fail(400, "Write the question Scout should answer for every company.");
-    if (aiColumns(cols).length >= MAX_AI_COLUMNS) throw fail(400, `A hunt can have ${MAX_AI_COLUMNS} columns your AI fills. Delete one first.`);
+    if (!manual && question.length < 6) throw fail(400, "Write the question Scout should answer for every company.");
+    if ((type === "select" || type === "multi_select") && options.length < 2) throw fail(400, "Give at least two options to choose from.");
+    if (!manual && aiColumns(cols).length >= MAX_AI_COLUMNS) throw fail(400, `A hunt can have ${MAX_AI_COLUMNS} columns your AI fills. Delete one first.`);
     if (cols.some((x) => x.label.toLowerCase() === label.toLowerCase())) throw fail(400, `There is already a column called ${label}.`);
     let id = `c_${slug(label)}`;
     while (cols.some((x) => x.id === id)) id = `${id}_2`;
-    col = { id, label, question, type: cleanType(b.type) };
+    col = { id, label, question: manual ? "" : question, type, ...(options.length ? { options } : {}), ...(manual ? { manual: true } : {}), ...(b.fill === "try5" || b.fill === "new" ? { fillFrom: new Date().toISOString() } : {}) };
   }
   await saveColumns(h.id, [...cols, col]);
   await q("update hunts set hidden_cols = array_remove(hidden_cols, $2) where id = $1", [h.id, `col:${col.id}`]);
-  if (col.known) return c.json({ column: col, runId: null, queued: false });
+  if (col.known || col.manual || b.fill === "new" || b.fill === "none") return c.json({ column: col, runId: null, queued: false });
+  if (b.fill === "try5") {
+    const five = (await q<{ id: string }>("select id from companies where hunt_id = $1 and status in ('passed','unclear') order by fit desc nulls last limit 5", [h.id])).rows.map((r) => r.id);
+    return c.json({ column: col, ...(await startFill(uid, h.id, [col.id], false, { companyIds: five })) });
+  }
   const r = await startFill(uid, h.id, [col.id], false);
   return c.json({ column: col, ...r });
 });
@@ -370,16 +408,25 @@ app.patch("/api/hunts/:id/columns/:col", async (c) => {
   const cols = columnsOf(h);
   const i = cols.findIndex((x) => x.id === c.req.param("col"));
   if (i < 0) throw fail(404, "No such column.");
-  const b = (await c.req.json()) as { label?: string; question?: string; type?: string };
+  const b = (await c.req.json()) as { label?: string; question?: string; type?: string; options?: string[]; fill?: "all" | "try5" | "new" | "none" };
   const old = cols[i]!;
   const next: Column = { ...old, label: (b.label ?? old.label).trim().slice(0, 40) || old.label };
-  if (!old.known) { next.question = (b.question ?? old.question).trim().slice(0, 300) || old.question; next.type = b.type ? cleanType(b.type) : old.type; }
+  if (!old.known && !old.manual) {
+    next.question = (b.question ?? old.question).trim().slice(0, 300) || old.question; next.type = b.type ? cleanType(b.type) : old.type;
+    if (b.options) next.options = cleanOptions(b.options);
+    if (b.fill === "try5" || b.fill === "new") next.fillFrom = new Date().toISOString(); else if (b.fill === "all") next.fillFrom = null;
+  }
   if (cols.some((x, j) => j !== i && x.label.toLowerCase() === next.label.toLowerCase())) throw fail(400, `There is already a column called ${next.label}.`);
   cols[i] = next;
   await saveColumns(h.id, cols);
-  const refill = !old.known && (next.question !== old.question || next.type !== old.type);
+  const refill = !old.known && !old.manual && (next.question !== old.question || next.type !== old.type || JSON.stringify(next.options ?? []) !== JSON.stringify(old.options ?? []));
   if (!refill) return c.json({ column: next, runId: null, queued: false });
-  await dropCells(h.id, old);
+  await dropCells(h.id, old, true);
+  if (b.fill === "new" || b.fill === "none") return c.json({ column: next, runId: null, queued: false });
+  if (b.fill === "try5") {
+    const five = (await q<{ id: string }>("select id from companies where hunt_id = $1 and status in ('passed','unclear') order by fit desc nulls last limit 5", [h.id])).rows.map((r) => r.id);
+    return c.json({ column: next, ...(await startFill(uid, h.id, [next.id], false, { companyIds: five })) });
+  }
   return c.json({ column: next, ...(await startFill(uid, h.id, [next.id], false)) });
 });
 
@@ -389,6 +436,8 @@ app.delete("/api/hunts/:id/columns/:col", async (c) => {
   const cols = columnsOf(h);
   const col = cols.find((x) => x.id === c.req.param("col"));
   if (!col) throw fail(404, "No such column.");
+  // Recently deleted keeps it, values and all, for 30 days.
+  await trashColumn(uid, h.id, col);
   await saveColumns(h.id, cols.filter((x) => x.id !== col.id));
   if (!col.known) await dropCells(h.id, col);
   return c.json({ ok: true });
@@ -398,8 +447,29 @@ app.delete("/api/hunts/:id/columns/:col", async (c) => {
 app.post("/api/hunts/:id/columns/:col/fill", async (c) => {
   const uid = await requireUser(c);
   const h = await huntOf(uid, c.req.param("id"));
-  if (!columnsOf(h).some((x) => x.id === c.req.param("col") && !x.known)) throw fail(404, "No such column.");
-  return c.json(await startFill(uid, h.id, [c.req.param("col")], true));
+  const cols = columnsOf(h);
+  const col = cols.find((x) => x.id === c.req.param("col") && !x.known && !x.manual);
+  if (!col) throw fail(404, "No such column.");
+  const b = (await c.req.json().catch(() => ({}))) as { leftOut?: boolean; companyIds?: string[] };
+  // "Fill the rest" after "Try 5 first" or "Only new companies": every company may be filled from now on.
+  if (col.fillFrom) await saveColumns(h.id, cols.map((x) => (x.id === col.id ? { ...x, fillFrom: null } : x)));
+  return c.json(await startFill(uid, h.id, [col.id], true, { leftOut: !!b.leftOut, companyIds: b.companyIds ?? null }));
+});
+
+/** Type a value into one cell yourself. It shows as yours and Scout never writes over it; clearing it hands the cell back to Scout. */
+app.put("/api/companies/:id/cells/:col", async (c) => {
+  const uid = await requireUser(c);
+  const co = await one<{ id: string; hunt_id: string; extras: Extra[] | null }>("select id, hunt_id, extras from companies where id = $1 and user_id = $2", [c.req.param("id"), uid]);
+  if (!co) throw fail(404, "No such company.");
+  const h = await huntOf(uid, co.hunt_id);
+  const col = columnsOf(h).find((x) => x.id === c.req.param("col") && !x.known);
+  if (!col) throw fail(404, "No such column.");
+  const { value } = (await c.req.json()) as { value?: string | null };
+  const v = typeof value === "string" ? value.trim().slice(0, 600) : "";
+  const rest = (co.extras ?? []).filter((e) => !(e.id === col.id || (!e.id && e.label?.toLowerCase() === col.label.toLowerCase())));
+  const cell: Extra | null = v ? { id: col.id, label: col.label, value: col.manual ? v : cleanValue(v, col.type, col.options) ?? v, quote: null, url: null, by: "you" } : null;
+  await q("update companies set extras = $2, updated_at = now() where id = $1", [co.id, JSON.stringify(cell ? [...rest, cell] : rest)]);
+  return c.json({ cell });
 });
 
 /** Which columns are hidden, and the order of your own columns. Hiding keeps every value. */
@@ -409,6 +479,8 @@ app.put("/api/hunts/:id/view", async (c) => {
   const b = (await c.req.json()) as { hidden?: string[]; order?: string[] };
   if (Array.isArray(b.hidden)) await q("update hunts set hidden_cols = $2 where id = $1", [h.id, b.hidden.map(String).filter((k) => /^[a-z_]+(:[\w-]+)?$/.test(k)).slice(0, 60)]);
   if (Array.isArray(b.order)) {
+    // The whole table's order (built-in columns too), as column keys.
+    await q("update hunts set col_order = $2 where id = $1", [h.id, b.order.map(String).filter((k) => /^[a-z_]+(:[\w-]+)?$/.test(k)).slice(0, 80)]);
     const cols = columnsOf(h);
     const sorted = [...cols].sort((a, z) => (b.order!.indexOf(a.id) + 1 || 999) - (b.order!.indexOf(z.id) + 1 || 999));
     await saveColumns(h.id, sorted);
@@ -423,10 +495,10 @@ app.get("/api/hunts/:id/column-ideas", async (c) => {
   const cached = (h as unknown as { column_ideas: unknown }).column_ideas;
   if (Array.isArray(cached)) return c.json({ ideas: cached });
   const cols = columnsOf(h);
-  const r = await askJson<{ ideas?: { label?: string; question?: string; type?: string }[] }>(IDEAS_SYSTEM,
+  const r = await askJson<{ ideas?: { label?: string; question?: string; type?: string; options?: string[] }[] }>(IDEAS_SYSTEM,
     `Who they sell to: ${h.prompt}\nRules: ${h.must_haves.join("; ")}\nExisting columns (never suggest these again, nor anything that asks the same): What they sell, Stage, Raised, HQ, Team size, ${h.must_labels?.join(", ") ?? ""}, ${h.provider?.label ?? "Built with"} (${h.provider?.question ?? "which vendor powers it"}), People, Fit, ${cols.map((x) => `${x.label} (${x.question})`).join(", ")}`);
   const ideas = (Array.isArray(r.ideas) ? r.ideas : []).filter((x) => x?.label && x?.question && !cols.some((y) => y.label.toLowerCase() === String(x.label).toLowerCase()))
-    .slice(0, 4).map((x) => ({ label: String(x.label).slice(0, 40), question: String(x.question).slice(0, 300), type: cleanType(x.type) }));
+    .slice(0, 4).map((x) => { const type = cleanType(x.type); const options = cleanOptions(x.options); return { label: String(x.label).slice(0, 40), question: String(x.question).slice(0, 300), type: (type === "select" || type === "multi_select") && options.length < 2 ? "text" as ColumnType : type, ...(options.length >= 2 ? { options } : {}) }; });
   await q("update hunts set column_ideas = $2 where id = $1", [h.id, JSON.stringify(ideas)]);
   return c.json({ ideas });
 });
@@ -444,8 +516,12 @@ app.post("/api/runs/:id/stop", async (c) => { await requireUser(c); stopRun(c.re
 app.get("/api/companies", async (c) => {
   const uid = await requireUser(c);
   const hunt = c.req.query("hunt");
+  // "Also in": the same company in your other hunts, so nobody is emailed twice.
   const rows = (await q(`select co.*, (select count(*) from people p where p.company_id = co.id) people_count,
-      (select json_agg(json_build_object('name', trim(coalesce(p.first_name,'') || ' ' || coalesce(p.last_name,'')), 'title', p.title) order by p.created_at) from people p where p.company_id = co.id) people
+      (select json_agg(json_build_object('name', trim(coalesce(p.first_name,'') || ' ' || coalesce(p.last_name,'')), 'title', p.title) order by p.created_at) from people p where p.company_id = co.id) people,
+      (select json_agg(json_build_object('hunt', h2.name, 'huntId', h2.id, 'stage', o.stage, 'status', o.status)) from companies o join hunts h2 on h2.id = o.hunt_id
+         where o.domain = co.domain and o.user_id = co.user_id and o.hunt_id <> co.hunt_id and h2.deleted_at is null) also,
+      (select json_build_object('status', t.status, 'at', t.last_at, 'threadId', t.id) from threads t where t.company_id = co.id order by t.last_at desc limit 1) thread
     from companies co where co.user_id = $1 ${hunt ? "and co.hunt_id = $2" : ""}
     order by case co.status when 'passed' then 0 when 'unclear' then 1 when 'judging' then 2 when 'reading' then 3 when 'found' then 4 when 'error' then 5 else 6 end, co.fit desc nulls last, co.created_at`, hunt ? [uid, hunt] : [uid])).rows;
   return c.json({ companies: rows.map((r) => ({ ...r, stage_name: stageOf(r.last_round as string | null) })) });
@@ -455,22 +531,29 @@ app.get("/api/companies/:id", async (c) => {
   const uid = await requireUser(c);
   const co = await one("select * from companies where id = $1 and user_id = $2", [c.req.param("id"), uid]);
   if (!co) throw fail(404, "No such company.");
-  const people = (await q("select * from people where company_id = $1 order by created_at", [co.id])).rows;
+  const people = (await q(`select p.*, t.id thread_id, t.status thread_status, t.last_at thread_at, t.unread thread_unread from people p
+      left join lateral (select id, status, last_at, unread from threads where person_id = p.id order by last_at desc limit 1) t on true where p.company_id = $1 order by p.created_at`, [co.id])).rows;
+  const also = (await q(`select h.name hunt, h.id "huntId", o.stage, o.status from companies o join hunts h on h.id = o.hunt_id where o.domain = $1 and o.user_id = $2 and o.hunt_id <> $3 and h.deleted_at is null`, [co.domain, uid, co.hunt_id])).rows;
+  (co as Record<string, unknown>).also = also;
   return c.json({ company: { ...co, stage_name: stageOf(co.last_round as string | null) }, people });
 });
 
 app.patch("/api/companies/:id", async (c) => {
   const uid = await requireUser(c);
-  const b = (await c.req.json()) as { stage?: string };
-  if (b.stage && !["new", "kept", "with_founder", "skipped"].includes(b.stage)) throw fail(400, "Unknown stage.");
-  await q("update companies set stage = coalesce($3, stage), updated_at = now() where id = $1 and user_id = $2", [c.req.param("id"), uid, b.stage ?? null]);
+  const b = (await c.req.json()) as { stage?: string; notes?: string | null };
+  if (b.stage && !["new", "kept", "contacted", "replied", "meeting", "with_founder", "skipped"].includes(b.stage)) throw fail(400, "Unknown stage.");
+  await q("update companies set stage = coalesce($3, stage), notes = case when $4::boolean then $5 else notes end, updated_at = now() where id = $1 and user_id = $2",
+    [c.req.param("id"), uid, b.stage ?? null, b.notes !== undefined, typeof b.notes === "string" ? b.notes.slice(0, 4000) : null]);
   return c.json({ ok: true });
 });
 
 app.get("/api/people", async (c) => {
   const uid = await requireUser(c);
   const hunt = c.req.query("hunt");
-  const rows = (await q(`select p.*, co.name company_name, co.domain company_domain, co.fit company_fit from people p join companies co on co.id = p.company_id
+  const rows = (await q(`select p.*, co.name company_name, co.domain company_domain, co.fit company_fit,
+      t.id thread_id, t.status thread_status, t.last_at thread_at, t.unread thread_unread
+    from people p join companies co on co.id = p.company_id
+    left join lateral (select id, status, last_at, unread from threads where person_id = p.id order by last_at desc limit 1) t on true
     where p.user_id = $1 ${hunt ? "and p.hunt_id = $2" : ""} order by co.fit desc nulls last, p.created_at`, hunt ? [uid, hunt] : [uid])).rows;
   return c.json({ people: rows });
 });
@@ -482,6 +565,11 @@ app.get("/api/calls", async (c) => {
 });
 
 chatRoutes(app, requireUser);
+dataRoutes(app, requireUser, (c) => c.get("sid") ?? null);
+extraRoutes(app, requireUser);
+mailRoutes(app, requireUser);
+crmRoutes(app, requireUser);
+playbookRoutes(app, requireUser);
 
 // ---------- agents and the CLI ----------
 
@@ -525,8 +613,9 @@ app.post("/mcp", async (c) => {
   if (!uid) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Sign in to Scout first: run scout login, or add Scout from its Agents and CLI screen." } }, 401);
   const body = (await c.req.json().catch(() => null)) as Parameters<typeof handleMcp>[1] | Parameters<typeof handleMcp>[1][] | null;
   if (!body || typeof body !== "object") return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
-  if (Array.isArray(body)) return c.json((await Promise.all(body.map((m) => handleMcp(uid, m)))).filter(Boolean));
-  const r = await handleMcp(uid, body);
+  const who = await tokenName(c.get("bearer"));
+  if (Array.isArray(body)) return c.json((await Promise.all(body.map((m) => handleMcp(uid, m, who)))).filter(Boolean));
+  const r = await handleMcp(uid, body, who);
   return r ? c.json(r) : c.body(null, 202);
 });
 app.get("/mcp", (c) => c.body(null, 405));

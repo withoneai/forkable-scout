@@ -86,7 +86,7 @@ export function Activity() {
   useEffect(() => { const l = () => api<{ calls: CallRow[] }>("/calls").then((r) => setRows(r.calls)); void l(); const t = setInterval(l, 4000); return () => clearInterval(t); }, []);
   return (
     <>
-      <div className="topbar"><div className="topbar-title"><IconActivity size={16} /><span>Activity</span></div><span className="spacer" /><span className="faint hide-sm">Every call Scout made through One, newest first</span></div>
+      <div className="topbar"><div className="topbar-title"><IconActivity size={16} /><span>Logs</span></div><span className="spacer" /><span className="faint hide-sm">Every call Scout made through One, newest first</span></div>
       <div className="table-wrap">
         {!rows ? <div className="empty"><Spinner size={18} /></div> : rows.length === 0 ? <div className="empty"><p>No calls yet.</p></div> : (
           <div className="table">

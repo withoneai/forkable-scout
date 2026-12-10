@@ -64,9 +64,10 @@ Answer with one JSON object and nothing else:
  "rules": for EACH rule given, {"rule": the rule, "verdict": "pass" | "fail" | "unclear", "quote": exact short words from the pages that decide it (max 25 words) or null, "url": the page URL of that quote or null},
  "why": two short sentences on why this company is or is not a good fit, using only facts above,
  "fit": 0-100}
-Quotes must be copied exactly from the page text. If the pages do not say it, the verdict is "unclear", never a guess.`;
+Quotes must be copied exactly from the page text. If the pages do not say it, the verdict is "unclear", never a guess.
+For AVOID and FIT lines, "pass" means the statement is true of this company, "fail" means it is not.`;
 
-export function judgeUser(c: Candidate, pages: Page[], mustHaves: string[], niceToHaves: string[], provider: ProviderSpec, columns: Column[]): string {
+export function judgeUser(c: Candidate, pages: Page[], mustHaves: string[], niceToHaves: string[], provider: ProviderSpec, columns: Column[], avoid: string[] = [], fit: string[] = []): string {
   const facts = [
     `Company: ${c.name} (${c.domain})`,
     c.description ? `Directory description: ${c.description.slice(0, 600)}` : null,
@@ -74,7 +75,7 @@ export function judgeUser(c: Candidate, pages: Page[], mustHaves: string[], nice
     c.country ? `HQ: ${[c.city, c.country].filter(Boolean).join(", ")}` : null,
     c.lastRound ? `Last round: ${c.lastRound}${c.lastRoundDate ? ` (${c.lastRoundDate})` : ""}` : null,
   ].filter(Boolean).join("\n");
-  const rules = [...mustHaves.map((r) => `MUST: ${r}`), ...niceToHaves.map((r) => `NICE: ${r}`)];
+  const rules = [...mustHaves.map((r) => `MUST: ${r}`), ...niceToHaves.map((r) => `NICE: ${r}`), ...avoid.map((r) => `AVOID: ${r}`), ...fit.map((r) => `FIT: ${r}`)];
   const body = pages.length
     ? pages.map((p) => `=== PAGE ${p.url} ===\n${p.markdown.slice(0, 7000)}`).join("\n\n")
     : "(No pages could be read. Use only the directory description.)";

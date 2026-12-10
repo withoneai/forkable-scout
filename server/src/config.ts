@@ -19,7 +19,7 @@ export const HOME = process.env.SCOUT_HOME ?? resolve(os.homedir(), ".scout");
 export const PORT = Number(process.env.SCOUT_PORT ?? 52390);
 export const UI_URL = process.env.SCOUT_UI_URL ?? "http://localhost:5690";
 export const PG_PORT = Number(process.env.SCOUT_PG_PORT ?? 55490);
-export const VERSION = "0.4.0";
+export const VERSION = "0.6.0";
 export const localRedirectUri = () => `http://localhost:${PORT}/api/one/callback`;
 
 /**

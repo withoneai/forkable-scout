@@ -27,7 +27,7 @@ export function Preview({ height = 720, running = true }: { height?: number; run
           <div className="nav-title">Leads</div>
           <div className="nav-item active"><IconBuildingSkyscraper size={16} stroke={1.8} />Companies<span className="nav-count">38</span></div>
           <div className="nav-item"><IconUser size={16} stroke={1.8} />People<span className="nav-count">61</span></div>
-          <div className="nav-item"><IconLayoutKanban size={16} stroke={1.8} />Review<span className="nav-badge">12</span></div>
+          <div className="nav-item"><IconLayoutKanban size={16} stroke={1.8} />Pipeline<span className="nav-badge">12</span></div>
         </div>
         <div className="nav-section">
           <div className="nav-title">Workspace</div>

@@ -6,7 +6,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, syml
 import { createRequire } from "node:module";
 import { dirname, relative, resolve } from "node:path";
 import pg from "pg";
-import { HOME, PG_PORT } from "./config.js";
+import { HOME, PG_PORT, VERSION } from "./config.js";
+import { backup, lastVersion, markVersion } from "./backup.js";
 
 const USER = "scout";
 const DB_NAME = "scout";
@@ -126,7 +127,16 @@ export async function bootDb(log: (l: string) => void): Promise<Db> {
     await admin.end();
     pool = new pg.Pool({ host: "127.0.0.1", port, user: USER, password: pw, database: DB_NAME, max: 8 });
   }
+  // A new version of Scout may change the tables below: keep a backup of how they were first.
+  if (lastVersion() !== VERSION) {
+    const has = await pool.query("select 1 from information_schema.tables where table_schema = 'public' and table_name = 'hunts'");
+    if (has.rowCount) {
+      const b = await backup(pool, "update");
+      log(`[scout] backed up your data before this update: ${b.file}`);
+    }
+  }
   await pool.query(SCHEMA);
+  markVersion();
   return pool;
 }
 
@@ -316,6 +326,117 @@ create table if not exists cli_tokens (
   created_at timestamptz not null default now(),
   last_used timestamptz
 );
+-- 0.5: nothing is deleted at once (30 days in Recently deleted), chats say where they came from,
+-- hunts keep saved views and an angle, companies keep notes and their CRM records.
+alter table hunts add column if not exists deleted_at timestamptz;
+alter table users add column if not exists last_reply_check timestamptz;
+alter table hunts add column if not exists angle text;
+alter table hunts add column if not exists views jsonb not null default '[]';
+alter table hunts add column if not exists crm jsonb not null default '{}';
+alter table companies add column if not exists notes text;
+alter table companies add column if not exists crm jsonb not null default '{}';
+alter table people add column if not exists crm jsonb not null default '{}';
+alter table chats add column if not exists source text not null default 'app';
+alter table chats add column if not exists deleted_at timestamptz;
+alter table companies drop constraint if exists companies_stage_check;
+alter table companies add constraint companies_stage_check check (stage in ('new','kept','contacted','replied','meeting','with_founder','skipped'));
+alter table companies drop constraint if exists companies_status_check;
+alter table companies add constraint companies_status_check check (status in ('found','reading','judging','passed','left_out','unclear','error'));
+alter table runs add column if not exists cut_off boolean not null default false;
+alter table runs add column if not exists companies text[];
+create table if not exists trash (
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
+  kind text not null check (kind in ('column','chat','hunt')),
+  hunt_id text,
+  label text not null,
+  payload jsonb not null default '{}',
+  deleted_at timestamptz not null default now()
+);
+create table if not exists pitches (
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
+  name text not null default 'Product',
+  one_line text not null default '',
+  who text not null default '',
+  ask text not null default '',
+  problems text[] not null default '{}',
+  proof text not null default '',
+  tone text[] not null default '{}',
+  signature text not null default '',
+  site text,
+  sources text[] not null default '{}',
+  is_default boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+create table if not exists threads (
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
+  hunt_id text references hunts(id) on delete set null,
+  company_id text references companies(id) on delete set null,
+  person_id text references people(id) on delete set null,
+  to_email text not null,
+  to_name text,
+  subject text not null,
+  gmail_thread_id text,
+  status text not null default 'sent' check (status in ('sent','replied','bounced')),
+  last_rfc_id text,
+  last_at timestamptz not null default now(),
+  last_from_me boolean not null default true,
+  unread boolean not null default false,
+  checked_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create table if not exists thread_messages (
+  id text primary key,
+  thread_id text not null references threads(id) on delete cascade,
+  gmail_id text,
+  from_me boolean not null,
+  from_name text,
+  from_email text,
+  to_email text,
+  at timestamptz not null default now(),
+  text text not null default '',
+  html text,
+  rfc_id text,
+  unique (thread_id, gmail_id)
+);
+create table if not exists drafts (
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
+  person_id text references people(id) on delete cascade,
+  thread_id text references threads(id) on delete cascade,
+  pitch_id text,
+  subject text not null default '',
+  body text not null default '',
+  evidence jsonb not null default '[]',
+  state text not null default 'draft' check (state in ('draft','sending','sent','failed')),
+  error text,
+  updated_at timestamptz not null default now()
+);
+create index if not exists threads_user on threads(user_id, last_at desc);
+create index if not exists drafts_person on drafts(person_id);
+create table if not exists crm_fields (
+  user_id text not null references users(id) on delete cascade,
+  platform text not null,
+  object text not null,
+  fields jsonb not null,
+  fetched_at timestamptz not null default now(),
+  primary key (user_id, platform, object)
+);
+create table if not exists crm_pushes (
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
+  hunt_id text,
+  platform text not null,
+  companies int not null default 0,
+  people int not null default 0,
+  created int not null default 0,
+  updated int not null default 0,
+  errors jsonb not null default '[]',
+  list_url text,
+  at timestamptz not null default now()
+);
 create table if not exists cli_codes (
   code text primary key,
   user_id text not null references users(id) on delete cascade,
@@ -323,4 +444,49 @@ create table if not exists cli_codes (
   redirect text not null,
   expires timestamptz not null
 );
+alter table pitches add column if not exists booking_url text;
+alter table pitches add column if not exists booking_when text not null default 'first';
+alter table hunts add column if not exists past_queries text[] not null default '{}';
+alter table runs add column if not exists size int;
+alter table runs add column if not exists new_searches int not null default 0;
+-- 0.6: the Playbook (what Scout learned from you), competitors, trainable fit, phones, Gmail drafts.
+create table if not exists playbook (
+  id text primary key,
+  user_id text not null references users(id) on delete cascade,
+  kind text not null check (kind in ('competitor','like','fit','style')),
+  text text not null,
+  domain text,
+  weight int,
+  source text,
+  "on" boolean not null default true,
+  created_at timestamptz not null default now()
+);
+create index if not exists playbook_user on playbook(user_id, kind);
+create unique index if not exists playbook_competitor on playbook(user_id, domain) where kind = 'competitor';
+alter table users add column if not exists fit_min int;
+alter table hunts add column if not exists find_phones boolean not null default false;
+alter table hunts add column if not exists col_order text[];
+alter table hunts add column if not exists card_fields text[];
+alter table companies add column if not exists linkedin text;
+alter table companies add column if not exists competitor boolean not null default false;
+alter table companies add column if not exists competitor_was text;
+alter table companies add column if not exists competitor_reason_was text;
+alter table companies add column if not exists fit_base int;
+alter table companies add column if not exists fit_rules jsonb;
+alter table companies add column if not exists rating text check (rating in ('strong','maybe','no'));
+alter table companies add column if not exists rating_why text;
+alter table companies add column if not exists rated_at timestamptz;
+alter table people add column if not exists phone text;
+alter table people add column if not exists phone_status text check (phone_status in ('finding','found','none','failed'));
+alter table people add column if not exists phone_detail text;
+alter table people add column if not exists phone_request text;
+alter table people add column if not exists phone_asked_at timestamptz;
+alter table drafts add column if not exists ai_subject text;
+alter table drafts add column if not exists ai_body text;
+alter table drafts add column if not exists step text not null default 'first';
+alter table drafts add column if not exists gmail_draft_id text;
+alter table drafts drop constraint if exists drafts_state_check;
+alter table drafts add constraint drafts_state_check check (state in ('draft','sending','sent','failed','in_gmail'));
+alter table threads drop constraint if exists threads_status_check;
+alter table threads add constraint threads_status_check check (status in ('sent','replied','bounced','drafted'));
 `;
