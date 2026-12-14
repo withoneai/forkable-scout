@@ -307,6 +307,7 @@ create table if not exists calls (
 alter table calls add column if not exists connection_key text;
 alter table runs add column if not exists wait_until timestamptz;
 alter table runs add column if not exists wait_app text;
+alter table runs add column if not exists wait_why text;
 alter table hunts add column if not exists must_labels text[] not null default '{}';
 alter table hunts add column if not exists provider jsonb;
 alter table hunts add column if not exists extract jsonb not null default '[]';

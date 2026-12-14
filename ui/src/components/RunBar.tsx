@@ -47,15 +47,19 @@ export function LastRun({ run }: { run: Run | null }) {
   return <span className="last-run hide-sm"><span className="dot" style={{ background: "var(--accent)" }} />Last run {when} · {what}</span>;
 }
 
-/** "Firecrawl asked Scout to slow down · resuming in 23s", counting down live. */
+/**
+ * Pacing, said calmly: "Firecrawl's plan reads 10 pages a minute, so Scout is pacing itself",
+ * with a live countdown while every call to that app waits for the time it asked for.
+ */
 function Waiting({ run }: { run: Run }) {
   const [now, setNow] = useState(Date.now());
   const until = run.wait_until ? new Date(run.wait_until).getTime() : 0;
   useEffect(() => { if (until <= Date.now()) return; const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, [until]);
   const left = Math.ceil((until - now) / 1000);
-  if (left > 0) return (
-    <span className="status hide-sm" style={{ color: "var(--amber)", whiteSpace: "nowrap", flexShrink: 0 }} title={`${run.wait_app}'s plan allows only so many requests a minute. Scout now spaces its calls out and carries on by itself.`}>
-      <IconClockPause size={14} />{run.wait_app} asked to slow down · <span className="tabular" style={{ minWidth: 26 }}>{left}s</span>
+  const why = run.wait_why ?? (run.wait_app ? `${run.wait_app}'s plan takes only so many calls a minute, so Scout is pacing itself.` : null);
+  if (why && (left > 0 || run.wait_why)) return (
+    <span className="faint status hide-sm" style={{ whiteSpace: "nowrap", minWidth: 0, maxWidth: 460 }} title={`${why} Calls wait their turn and carry on by themselves.`}>
+      <IconClockPause size={14} style={{ flexShrink: 0 }} /><span className="ellipsis">{why.replace(/\.$/, "")}</span>{left > 0 && <span className="tabular" style={{ minWidth: 26, flexShrink: 0 }}>· {left}s</span>}
     </span>
   );
   const last = run.note?.split(" · ").pop();

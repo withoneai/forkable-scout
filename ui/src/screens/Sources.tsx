@@ -67,11 +67,20 @@ export function Sources() {
   );
 }
 
+/** A call the app asked to wait on (a rate limit): pacing, not an error. */
+const paced = (r: CallRow) => !r.ok && (r.status === 429 || /rate limit|too many requests/i.test(r.note ?? ""));
+/** "Firecrawl's plan allows 10 calls a minute.", from the count the app's answer states when it does. */
+function pacedLine(r: CallRow): string {
+  const app = TITLE[r.platform] ?? r.platform;
+  const used = Number((r.note ?? "").match(/consumed\s*\(req\/min\)\s*:\s*(\d+)/i)?.[1] ?? 0);
+  return used > 1 ? `${app}'s plan allows ${used - 1} calls a minute.` : `${app}'s plan allows only so many calls a minute.`;
+}
+
 /** What a refusal means, in plain words. */
 function explain(r: CallRow): string | null {
   const n = r.note ?? "";
   if (r.ok) return null;
-  if (r.status === 429 || /rate limit/i.test(n)) return "The app asked Scout to slow down. Scout paused that app, waited the time it asked for, and tried again by itself.";
+  if (paced(r)) return `${pacedLine(r)} This call came a little early, so Scout waited the time ${TITLE[r.platform] ?? "the app"} asked for and tried it again by itself. Nothing for you to do.`;
   if (/not included in your|API_INACCESSIBLE|ACCESS_DENIED/i.test(n)) return "This account's plan has no API access. Scout set it aside and used the next app that can do the job.";
   if (r.status === 402 || /credits/i.test(n)) return "The app is out of credits. Scout set it aside for this run.";
   if (r.status === 403) return "One refused the call: it is outside the access you gave Scout, so it never reached the app.";
@@ -103,9 +112,9 @@ export function Activity() {
                 <div className="td faint tabular" style={{ width: 110 }}>{new Date(r.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</div>
                 <div className="td" style={{ width: 150 }}><span className="status"><img src={appLogo(r.platform)} alt="" width={14} height={14} />{TITLE[r.platform] ?? r.platform}</span></div>
                 <div className="td" style={{ width: 260 }}><span className="ellipsis">{r.action.split(" · ").pop()}</span></div>
-                <div className="td" style={{ width: 110 }}><span className="status"><span className="dot" style={{ background: r.ok ? "var(--accent)" : r.status === 429 ? "var(--amber)" : "var(--red)" }} />{r.ok ? "OK" : r.status ? `Refused ${r.status}` : "Failed"}</span></div>
+                <div className="td" style={{ width: 110 }}><span className="status"><span className="dot" style={{ background: r.ok ? "var(--accent)" : paced(r) ? "var(--border-strong)" : "var(--red)" }} />{r.ok ? "OK" : paced(r) ? "Waited" : r.status ? `Refused ${r.status}` : "Failed"}</span></div>
                 <div className="td faint tabular" style={{ width: 80 }}>{r.ms < 1000 ? `${r.ms}ms` : `${(r.ms / 1000).toFixed(1)}s`}</div>
-                <div className="td grow faint" style={{ width: 300 }}><span className="ellipsis" title={r.note ?? ""}>{r.note}</span></div>
+                <div className="td grow faint" style={{ width: 300 }}><span className="ellipsis" title={r.note ?? ""}>{paced(r) ? `${pacedLine(r)} Scout waited and tried again.` : r.note}</span></div>
               </div>
             ))}
           </div>
@@ -121,7 +130,7 @@ export function Activity() {
           </div>
           <div className="panel-body">
             <div className="field-grid">
-              <span className="field-label">Result</span><span className="field-value status"><span className="dot" style={{ background: sel.ok ? "var(--accent)" : sel.status === 429 ? "var(--amber)" : "var(--red)" }} />{sel.ok ? "OK" : sel.status ? `Refused with ${sel.status}` : "Failed before an answer"}</span>
+              <span className="field-label">Result</span><span className="field-value status"><span className="dot" style={{ background: sel.ok ? "var(--accent)" : paced(sel) ? "var(--border-strong)" : "var(--red)" }} />{sel.ok ? "OK" : paced(sel) ? `Asked to wait (${sel.status || "rate limit"})` : sel.status ? `Refused with ${sel.status}` : "Failed before an answer"}</span>
               <span className="field-label">When</span><span className="field-value">{new Date(sel.at).toLocaleString()}</span>
               <span className="field-label">Took</span><span className="field-value tabular">{sel.ms < 1000 ? `${sel.ms} ms` : `${(sel.ms / 1000).toFixed(1)} s`}</span>
               <span className="field-label">App</span><span className="field-value">{TITLE[sel.platform] ?? sel.platform}{sel.connection_key && <span className="faint">· account …{sel.connection_key.slice(-4)}</span>}</span>
@@ -148,7 +157,7 @@ export function Activity() {
           </div>
           <div className="panel-body">
             <div className="field-grid">
-              <span className="field-label">Result</span><span className="field-value status"><span className="dot" style={{ background: sel.ok ? "var(--accent)" : sel.status === 429 ? "var(--amber)" : "var(--red)" }} />{sel.ok ? "OK" : sel.status ? `Refused with ${sel.status}` : "Failed before an answer"}</span>
+              <span className="field-label">Result</span><span className="field-value status"><span className="dot" style={{ background: sel.ok ? "var(--accent)" : paced(sel) ? "var(--border-strong)" : "var(--red)" }} />{sel.ok ? "OK" : paced(sel) ? `Asked to wait (${sel.status || "rate limit"})` : sel.status ? `Refused with ${sel.status}` : "Failed before an answer"}</span>
               <span className="field-label">When</span><span className="field-value">{new Date(sel.at).toLocaleString()}</span>
               <span className="field-label">Took</span><span className="field-value tabular">{sel.ms < 1000 ? `${sel.ms} ms` : `${(sel.ms / 1000).toFixed(1)} s`}</span>
               <span className="field-label">App</span><span className="field-value">{TITLE[sel.platform] ?? sel.platform}{sel.connection_key && <span className="faint">· account …{sel.connection_key.slice(-4)}</span>}</span>

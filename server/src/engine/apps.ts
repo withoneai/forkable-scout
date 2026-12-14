@@ -8,11 +8,15 @@
 
 import { one } from "../db.js";
 import { call, type CallResult, type Connection } from "../one.js";
+import { Limits, Pacer, firecrawlPlanLimit, paceFor, paceText, parseRateLimit, type PaceOpts } from "./pace.js";
+import { domainOf, linkedinFrom, siteFor } from "./sites.js";
 
 export interface Candidate {
   domain: string; name: string; url: string; description: string | null;
   founded: number | null; headcount: number | null; city: string | null; country: string | null;
   fundingTotal: number | null; lastRound: string | null; lastRoundDate: string | null;
+  /** The company's LinkedIn page, when the search answered with it instead of the company's site. */
+  linkedin?: string | null;
 }
 export interface Page { url: string; markdown: string; links: string[] }
 export interface FoundPerson {
@@ -23,13 +27,19 @@ export interface FoundPerson {
 }
 export type Check = { status: "valid" | "invalid" | "catch_all" | "unknown"; detail: string | null };
 
-export interface Ctx { userId: string; runId: string | null; conns: Connection[]; note: (l: string) => void; waiting?: (app: string | null, until: Date | null) => void }
+export interface Ctx {
+  userId: string; runId: string | null; conns: Connection[]; note: (l: string) => void;
+  /** Scout is pacing an app: its name, when a pause ends (null while it only spaces calls) and the calm line to show. */
+  waiting?: (app: string | null, until: Date | null, why?: string | null) => void;
+}
 
 export const ACTIONS = {
   exaSearch: "conn_mod_def::GLnP1aajcpM::B9YzjETpQGWIsmbugYJXJQ",
   firecrawlMap: "conn_mod_def::GJ2dOGF2UaM::fHokZ8K7RmCeCvjmrX7ApA",
   firecrawlScrape: "conn_mod_def::GJ2dOxYafzY::oV-TiF9nTQWwk8sfh0z0Nw",
   firecrawlSearch: "conn_mod_def::GJ2dPF9ibb0::W3SEmo9KREuvE1qqrbDSpg",
+  /** GET /v2/team/credit-usage: the plan, to know its rate limit (no credits). */
+  firecrawlCredits: "conn_mod_def::GJ2dMSvnfjI::kFZU42FdQpyWybXpvLl1ow",
   apolloPeople: "conn_mod_def::GJz2AmtsIH8::-KnLbk4nSHurCgEJXsodwA",
   apolloMatch: "conn_mod_def::GJz1-5Pqiyg::USYoxmHNRM2-z8l50tKI_w",
   /** GET /api/v1/webhook_result/{requestId}: the answer to a phone lookup made with poll_only (0 credits). */
@@ -69,6 +79,7 @@ export const clearBench = (userId: string) => { for (const k of [...benched.keys
 function lasting(r: CallResult): string | null {
   const text = `${r.error ?? ""} ${JSON.stringify(r.data ?? "").slice(0, 400)}`;
   if (r.blocked) return "outside what you allowed Scout to do";
+  if (r.status === 429) return null; // a rate limit passes; it is never a reason to set an app aside
   if (/API_INACCESSIBLE|not included in your .*plan|ENDPOINT_ACCESS_DENIED/i.test(text)) return "your plan on this app has no API access";
   if (/ran out of credits|insufficient credits|not enough credits|no credits|exceeded your|usage limit|quota/i.test(text) || r.status === 402) return "out of credits";
   if (r.status === 401) return "the app's key was refused";
@@ -82,59 +93,64 @@ export function appsFor(ctx: Ctx, job: Job): Connection[] {
   return out;
 }
 
-/** Calls per app in flight at once: free plans rate-limit hard (Firecrawl free: about 10 a minute). */
+/** Calls per app in flight at once: free plans rate-limit hard (Firecrawl free: 10 a minute). */
 const LIMITS: Record<string, number> = { firecrawl: 2, exa: 3, hunter: 2, "zero-bounce": 2, apollo: 2 };
-const inflight = new Map<string, number>();
-const waiting = new Map<string, (() => void)[]>();
-/** When an app says "wait", every caller of that app waits together instead of retrying alone. */
-const pausedUntil = new Map<string, number>();
+const pacer = new Pacer(LIMITS);
+const gate = <T>(platform: string, fn: () => Promise<T>, pace?: PaceOpts) => pacer.gate(platform, fn, pace);
+/** Actions counted against a requests-a-minute budget, and the endpoint each counts against. */
+const BUCKETS: Record<string, string> = { [ACTIONS.firecrawlScrape]: "firecrawl:scrape", [ACTIONS.firecrawlMap]: "firecrawl:map", [ACTIONS.firecrawlSearch]: "firecrawl:search" };
+/** The real limit for each account and endpoint, learned from the plan and from refusals. */
+const limits = new Limits();
+/** Runs already told that Scout is pacing an app (one line per run and endpoint, not one per call). */
+const told = new Set<string>();
+
 /**
- * Spacing between calls to one app, learned from its first refusal: an app that said "too many
- * requests" gets its calls spread evenly from then on (Firecrawl free: 10 a minute, so one every
- * ~6.5s), so the run moves steadily instead of stopping and starting. An app that never refuses
- * (a paid plan) is never slowed down.
+ * Firecrawl's plan, asked once per account while the server runs (one free GET): a paid plan
+ * reads at least 100 pages a minute, so its budget goes up from the free plan's 10. Firecrawl
+ * sends no limit headers on a normal answer, so this and its refusals are all there is to learn from.
  */
-const spacing = new Map<string, number>();
-const nextStart = new Map<string, number>();
-const SPACING_AFTER_LIMIT: Record<string, number> = { firecrawl: 6500 };
-async function gate<T>(platform: string, fn: () => Promise<T>): Promise<T> {
-  const max = LIMITS[platform] ?? 3;
-  for (let until = pausedUntil.get(platform) ?? 0; until > Date.now(); until = pausedUntil.get(platform) ?? 0) await new Promise((r) => setTimeout(r, until - Date.now() + 50));
-  const gap = spacing.get(platform) ?? 0;
-  if (gap) {
-    const at = Math.max(Date.now(), nextStart.get(platform) ?? 0);
-    nextStart.set(platform, at + gap);
-    if (at > Date.now()) await new Promise((r) => setTimeout(r, at - Date.now()));
+const plans = new Map<string, Promise<void>>();
+function checkPlan(ctx: Ctx, c: Connection): Promise<void> {
+  const k = `${ctx.userId}:${c.key}`;
+  let p = plans.get(k);
+  if (!p) {
+    p = call(ctx.userId, ctx.runId, c, { platform: c.platform, actionId: ACTIONS.firecrawlCredits, method: "GET", path: "/v2/team/credit-usage", label: "Firecrawl · Check plan" })
+      .then((r) => { const lim = r.ok ? firecrawlPlanLimit(r.data) : null; if (lim) for (const b of Object.values(BUCKETS)) if (b.startsWith("firecrawl:")) limits.fromPlan(`${k}:${b}`, lim); })
+      .catch(() => {});
+    plans.set(k, p);
   }
-  while ((inflight.get(platform) ?? 0) >= max) await new Promise<void>((r) => waiting.set(platform, [...(waiting.get(platform) ?? []), r]));
-  inflight.set(platform, (inflight.get(platform) ?? 0) + 1);
-  try { return await fn(); } finally {
-    inflight.set(platform, (inflight.get(platform) ?? 1) - 1);
-    const w = waiting.get(platform) ?? [];
-    w.shift()?.();
-    waiting.set(platform, w);
-  }
+  return p;
 }
 
-/** Seconds a rate limit asks us to wait, or null when it is not a rate limit. */
-function retryAfter(r: CallResult): number | null {
-  const text = `${r.error ?? ""} ${typeof r.data === "string" ? r.data : JSON.stringify(r.data ?? "").slice(0, 600)}`;
-  if (r.status !== 429 && !/rate limit|too many requests/i.test(text)) return null;
-  const m = text.match(/retry after (\d+)\s*s/i) ?? text.match(/(\d+)\s*seconds?/i);
-  return Math.min(65, Math.max(5, m ? Number(m[1]) + 2 : 20));
-}
+/** Spacing after a refusal, for apps that have no budget of their own. */
+const SPACING_AFTER_LIMIT = 3000;
 
 async function run(ctx: Ctx, c: Connection, actionId: string, label: string, body?: unknown, query?: Record<string, string | string[]>): Promise<CallResult> {
-  let r = await gate(c.platform, () => call(ctx.userId, ctx.runId, c, { platform: c.platform, actionId, label, body, query }));
+  const bucket = BUCKETS[actionId] ?? null;
+  const key = bucket ? `${ctx.userId}:${c.key}:${bucket}` : null;
+  if (bucket?.startsWith("firecrawl:")) await checkPlan(ctx, c);
+  const calm = () => paceText(c.title, bucket, key ? limits.limitOf(key, bucket!) : null);
+  const pace: PaceOpts | undefined = key ? {
+    key,
+    perMinute: () => paceFor(limits.limitOf(key, bucket!) ?? 60),
+    // Waiting a few seconds for a turn is pacing: say so once per run, calmly, and carry on.
+    onWait: (ms) => { if (ms >= 2000 && ctx.runId && !told.has(`${ctx.runId}:${key}`)) { told.add(`${ctx.runId}:${key}`); ctx.waiting?.(c.title, null, calm()); } },
+  } : undefined;
+  const once = () => gate(c.platform, () => call(ctx.userId, ctx.runId, c, { platform: c.platform, actionId, label, body, query }), pace);
+  let r = await once();
+  // The safety net: the app said "too many requests" anyway. Learn its real limit, wait the time
+  // it asked for (every caller of the app together) and try again. Not an error.
   for (let attempt = 0; attempt < 3 && !r.ok; attempt++) {
-    const wait = retryAfter(r);
-    if (wait == null) break;
-    spacing.set(c.platform, Math.max(spacing.get(c.platform) ?? 0, SPACING_AFTER_LIMIT[c.platform] ?? 3000));
-    const until = Date.now() + wait * 1000;
-    if ((pausedUntil.get(c.platform) ?? 0) < until) pausedUntil.set(c.platform, until);
-    ctx.waiting?.(c.title, new Date(pausedUntil.get(c.platform)!));
-    r = await gate(c.platform, () => call(ctx.userId, ctx.runId, c, { platform: c.platform, actionId, label, body, query }));
-    if (r.ok) ctx.waiting?.(null, null);
+    const info = parseRateLimit(r.status, `${r.error ?? ""} ${typeof r.data === "string" ? r.data : JSON.stringify(r.data ?? "").slice(0, 600)}`);
+    if (!info) break;
+    if (key && info.limit) limits.fromRefusal(key, info.limit);
+    if (!key) pacer.space(c.platform, SPACING_AFTER_LIMIT);
+    const wait = Math.min(65, Math.max(5, info.retryAfter != null ? info.retryAfter + 2 : 20));
+    const until = pacer.pause(c.platform, Date.now() + wait * 1000);
+    if (ctx.runId) told.add(`${ctx.runId}:${key ?? c.platform}`);
+    ctx.waiting?.(c.title, new Date(until), calm());
+    r = await once();
+    if (r.ok) ctx.waiting?.(c.title, null, calm());
   }
   if (!r.ok) {
     const why = lasting(r);
@@ -143,9 +159,7 @@ async function run(ctx: Ctx, c: Connection, actionId: string, label: string, bod
   return r;
 }
 
-export const domainOf = (url: string): string | null => {
-  try { return new URL(url.startsWith("http") ? url : `https://${url}`).hostname.replace(/^www\./, "").toLowerCase(); } catch { return null; }
-};
+export { domainOf, linkedinFrom } from "./sites.js";
 
 // ---------- find companies ----------
 
@@ -156,12 +170,14 @@ export async function findCompanies(ctx: Ctx, query: string, limit: number): Pro
       if (!r.ok) continue;
       const results = ((r.data as { results?: unknown[] })?.results ?? []) as { url: string; title?: string; entities?: { type: string; properties: Record<string, any> }[] }[];
       return results.flatMap((x) => {
-        const domain = domainOf(x.url);
-        if (!domain) return [];
         const e = x.entities?.find((en) => en.type === "company")?.properties ?? {};
+        // A LinkedIn or directory page is not the company's site: use a site the result names, else skip it.
+        const site = siteFor(x.url, [e.website, e.domain, e.url, e.homepage]);
+        if (!site) return [];
+        const { domain } = site;
         const fin = e.financials ?? {};
         return [{
-          domain, url: `https://${domain}`, name: cleanName(e.name ?? x.title ?? domain),
+          domain, url: site.url, linkedin: site.linkedin, name: cleanName(e.name ?? x.title ?? domain),
           description: typeof e.description === "string" ? e.description.slice(0, 1200) : null,
           founded: num(e.foundedYear), headcount: num(e.workforce?.total),
           city: e.headquarters?.city ?? null, country: e.headquarters?.country ?? null,
@@ -175,8 +191,8 @@ export async function findCompanies(ctx: Ctx, query: string, limit: number): Pro
       const d = r.data as { data?: { web?: { url: string; title?: string; description?: string }[] } | { url: string; title?: string; description?: string }[] };
       const web = Array.isArray(d?.data) ? d.data : d?.data?.web ?? [];
       return web.flatMap((x) => {
-        const domain = domainOf(x.url);
-        return domain ? [{ domain, url: `https://${domain}`, name: cleanName(x.title ?? domain), description: x.description ?? null, founded: null, headcount: null, city: null, country: null, fundingTotal: null, lastRound: null, lastRoundDate: null }] : [];
+        const site = siteFor(x.url);
+        return site ? [{ domain: site.domain, url: site.url, linkedin: site.linkedin, name: cleanName(x.title ?? site.domain), description: x.description ?? null, founded: null, headcount: null, city: null, country: null, fundingTotal: null, lastRound: null, lastRoundDate: null }] : [];
       });
     }
   }
@@ -202,15 +218,6 @@ const SHARED = /(^|\.)(stripe\.com|stripe\.network|google\.com|googleapis\.com|g
 export const specificDomains = (domains: string[]) => domains.filter((d) => !SHARED.test(d));
 /** A vendor's domains as one pattern, so "plaid.com" matches cdn.plaid.com but not notplaid.com. */
 export const vendorPattern = (v: Vendor) => { const d = specificDomains(v.domains); return d.length ? new RegExp(`(^|[^a-z0-9-])(${d.map(escapeRe).join("|")})([^a-z0-9-]|$)`, "i") : null; };
-
-/** The company's own LinkedIn page, from the links on its site (free: no extra call). */
-export function linkedinFrom(links: string[]): string | null {
-  for (const l of links) {
-    const m = l.match(/^https?:\/\/([a-z]{2,3}\.)?(www\.)?linkedin\.com\/(company|school|showcase)\/([^/?#]+)/i);
-    if (m) return `https://www.linkedin.com/${m[3]!.toLowerCase()}/${decodeURIComponent(m[4]!)}`;
-  }
-  return null;
-}
 
 /**
  * Reads up to four pages per company: the homepage and the three pages the hunt cares about most

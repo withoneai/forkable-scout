@@ -79,6 +79,8 @@ export interface Run {
   kind: "find" | "fill"; fill_label: string | null; fill_total: number; filled: number;
   searched: number; found: number; read: number; passed: number; left_out: number; unclear: number; people: number; emails: number; checked: number;
   note: string | null; error: string | null; started_at: string; finished_at: string | null; wait_until: string | null; wait_app: string | null;
+  /** The calm line while Scout paces an app ("Firecrawl's plan reads 10 pages a minute, so Scout is pacing itself."). */
+  wait_why: string | null;
   size?: number | null; new_searches?: number;
 }
 export interface Draft { name: string; prompt: string; countries: string[]; stages: string[]; employeesMin: number | null; employeesMax: number | null; mustHaves: string[]; mustLabels?: string[]; niceToHaves: string[]; titles: string[]; queries: string[]; provider?: ProviderSpec | null; extract?: ExtractSpec[]; pageHints?: string[] }

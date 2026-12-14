@@ -113,7 +113,7 @@ async function execute(userId: string, huntId: string, runId: string, flag: { st
   const notes: string[] = [];
   let aiDown: AIUnavailable | null = null;
   const ctx: Ctx = { userId, runId, conns: [], note: (l) => { notes.push(l); void setRun(runId, { note: notes.slice(-3).join(" · ") }); },
-    waiting: (app, until) => { void setRun(runId, { wait_app: app, wait_until: until }); } };
+    waiting: (app, until, why) => { void setRun(runId, { wait_app: app, wait_until: until, wait_why: why ?? null }); } };
   try {
     // Known to be signed out or over its limit: say so now, before spending any app credits.
     const ai = claudeHealth();
@@ -156,9 +156,9 @@ async function execute(userId: string, huntId: string, runId: string, flag: { st
       const out = rival ? "Your competitor" : filterOut(h, c);
       if (!out && fresh.length >= size) continue;
       seen.add(c.domain);
-      await q(`insert into companies (id, hunt_id, run_id, user_id, domain, name, url, description, founded, headcount, city, country, funding_total, last_round, last_round_date, status, left_out_reason, competitor, competitor_was)
-               values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) on conflict (hunt_id, domain) do nothing`,
-        [newId("co"), huntId, runId, userId, c.domain, c.name, c.url, c.description, c.founded, c.headcount, c.city, c.country, c.fundingTotal, c.lastRound, c.lastRoundDate, out ? "left_out" : "found", out, rival, rival ? "found" : null]);
+      await q(`insert into companies (id, hunt_id, run_id, user_id, domain, name, url, description, founded, headcount, city, country, funding_total, last_round, last_round_date, status, left_out_reason, competitor, competitor_was, linkedin)
+               values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) on conflict (hunt_id, domain) do nothing`,
+        [newId("co"), huntId, runId, userId, c.domain, c.name, c.url, c.description, c.founded, c.headcount, c.city, c.country, c.fundingTotal, c.lastRound, c.lastRoundDate, out ? "left_out" : "found", out, rival, rival ? "found" : null, c.linkedin ?? null]);
       await bump(runId, "found");
       if (out) await bump(runId, "left_out");
       else fresh.push(c);
@@ -189,7 +189,7 @@ async function execute(userId: string, huntId: string, runId: string, flag: { st
     if (aiDown) throw aiDown;
     // Your columns: fill what the pages read so far left empty, for these companies and the ones found before.
     if (!flag.stop) await fillAll(ctx, huntId, runId, flag, { retry: false });
-    await setRun(runId, { phase: "done", status: flag.stop ? "stopped" : "done", finished_at: new Date(), wait_until: null, wait_app: null });
+    await setRun(runId, { phase: "done", status: flag.stop ? "stopped" : "done", finished_at: new Date(), wait_until: null, wait_app: null, wait_why: null });
   } catch (err) {
     await setRun(runId, { status: "failed", error: (err as Error).message.slice(0, 400), finished_at: new Date() });
   }
@@ -297,13 +297,13 @@ export async function startFill(userId: string, huntId: string, colIds: string[]
   void (async () => {
     const notes: string[] = [];
     const ctx: Ctx = { userId, runId: id, conns: [], note: (l) => { notes.push(l); void setRun(id, { note: notes.slice(-3).join(" · ") }); },
-      waiting: (app, until) => { void setRun(id, { wait_app: app, wait_until: until }); } };
+      waiting: (app, until, why) => { void setRun(id, { wait_app: app, wait_until: until, wait_why: why ?? null }); } };
     try {
       const ai = claudeHealth();
       if (ai.checked && !ai.ok) throw new AIUnavailable(ai.issue ?? `${ai.name} can't answer right now.`);
       ctx.conns = await connections(userId).catch(() => []);
       await fillAll(ctx, huntId, id, flag, { colIds, retry, ...more });
-      await setRun(id, { phase: "done", status: flag.stop ? "stopped" : "done", finished_at: new Date(), wait_until: null, wait_app: null });
+      await setRun(id, { phase: "done", status: flag.stop ? "stopped" : "done", finished_at: new Date(), wait_until: null, wait_app: null, wait_why: null });
     } catch (err) {
       await setRun(id, { status: "failed", error: (err as Error).message.slice(0, 400), finished_at: new Date() });
     } finally {
@@ -336,7 +336,7 @@ export async function findPeopleFor(userId: string, huntId: string, companyIds: 
   void (async () => {
     const notes: string[] = [];
     const ctx: Ctx = { userId, runId: id, conns: await connections(userId), note: (l) => { notes.push(l); void setRun(id, { note: notes.slice(-3).join(" · ") }); },
-      waiting: (app, until) => { void setRun(id, { wait_app: app, wait_until: until }); } };
+      waiting: (app, until, why) => { void setRun(id, { wait_app: app, wait_until: until, wait_why: why ?? null }); } };
     try {
       const h = (await one<HuntRow>("select * from hunts where id = $1", [huntId]))!;
       const rows = (await q<{ id: string; domain: string }>(
@@ -375,7 +375,7 @@ export async function findPeopleFor(userId: string, huntId: string, companyIds: 
         await q("update people set check_status = $2, check_source = coalesce(check_source || ' + ', '') || $3, check_detail = $4 where id = $1", [p.id, st, r.source, r.check.detail]);
         await bump(id, "checked");
       }
-      await setRun(id, { phase: "done", status: flag.stop ? "stopped" : "done", finished_at: new Date() });
+      await setRun(id, { phase: "done", status: flag.stop ? "stopped" : "done", finished_at: new Date(), wait_until: null, wait_app: null, wait_why: null });
     } catch (err) {
       await setRun(id, { status: "failed", error: (err as Error).message.slice(0, 400), finished_at: new Date() });
     } finally {
@@ -404,7 +404,7 @@ export async function startReadRun(userId: string, huntId: string, companyIds: s
   void (async () => {
     const notes: string[] = [];
     const ctx: Ctx = { userId, runId: id, conns: [], note: (l) => { notes.push(l); void setRun(id, { note: notes.slice(-3).join(" · ") }); },
-      waiting: (app, until) => { void setRun(id, { wait_app: app, wait_until: until }); } };
+      waiting: (app, until, why) => { void setRun(id, { wait_app: app, wait_until: until, wait_why: why ?? null }); } };
     try {
       const ai = claudeHealth();
       if (ai.checked && !ai.ok) throw new AIUnavailable(ai.issue ?? `${ai.name} can't answer right now.`);
@@ -418,7 +418,7 @@ export async function startReadRun(userId: string, huntId: string, companyIds: s
       await pool(rows.map(asCandidate), 4, async (c) => { const d = await readAndJudge(ctx, h, provider, cols, id, c); if (d) { down = d; flag.stop = true; } }, () => flag.stop);
       if (down) throw down;
       if (!flag.stop) await fillAll(ctx, huntId, id, flag, { retry: false, companyIds: rows.map((r) => r.id) });
-      await setRun(id, { phase: "done", status: flag.stop ? "stopped" : "done", finished_at: new Date(), wait_until: null, wait_app: null });
+      await setRun(id, { phase: "done", status: flag.stop ? "stopped" : "done", finished_at: new Date(), wait_until: null, wait_app: null, wait_why: null });
     } catch (err) {
       await setRun(id, { status: "failed", error: (err as Error).message.slice(0, 400), finished_at: new Date() });
     } finally { running.delete(id); }
