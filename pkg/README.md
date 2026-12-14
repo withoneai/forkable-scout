@@ -6,7 +6,9 @@ Describe who you want to sell to. Scout finds the companies, reads their sites, 
 npx @krishp/scout
 ```
 
-Scout opens in your browser. Press **Continue with One**, connect the apps Scout asks for, and start a hunt.
+Scout opens in your browser. Press **Continue with One**, connect the apps Scout asks for, and **Get ready** walks you to your first hunt.
+
+Want to look first? `npx @krishp/scout demo` opens a finished sample hunt with made-up companies. Nothing is sent and nothing is kept.
 
 - **Research apps, read only:** Exa, Firecrawl, Apollo, Hunter, ZeroBounce.
 - **Optional, read and write:** Gmail (send and see replies), HubSpot or Attio (push companies and people). Scout only writes when you press Send or Push.
@@ -35,7 +37,7 @@ Scout runs its own Postgres in `~/.scout`. Nothing is stored anywhere else.
 - **Your data** also has Restore, Export everything, Import, and **Recently deleted** (hunts, columns and chats stay 30 days).
 - Signed in on a new browser? Your hunts follow your One account.
 
-Needs Node 20+ and one of Claude Code, Codex or Gemini CLI, signed in. Stop Scout with Ctrl+C. Change the port with `SCOUT_PORT=52400 npx @krishp/scout`. Update with `npm i -g @krishp/scout` (Scout tells you when a new version is out).
+Needs Node 22.12+ and one of Claude Code, Codex or Gemini CLI, signed in. Stop Scout with Ctrl+C. Scout runs on port 52390, the only port its sign-in accepts. Update with `npm i -g @krishp/scout` (Scout tells you when a new version is out).
 
 ## Use it from your AI apps (MCP)
 
@@ -65,6 +67,7 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not signed in, 4 Scout not running.
 
 ## Good to know
 
-- Sign-in sessions last 30 days and renew while Scout runs.
+- Continue with One signs you in to the Scout app run by the One team. Your sign-in stays on this computer, sealed, and refreshes by itself; only the two token requests go through scout.one.new, which stores nothing. Every app call goes straight from your computer to One.
+- Building your own product on Scout? Fork it with `npm create forkable@latest scout` and make your own Connect app with `pnpm connect`.
 - Scout's database has its own password, made on your computer and kept in `~/.scout/pg.json` (only you can read it).
-- **Send feedback** in the account menu emails the Scout team from your Gmail.
+- **Send feedback** in the account menu opens a GitHub issue for the Scout team. What leaves your computer is listed at https://github.com/withoneai/forkable-scout/blob/main/docs/privacy.md.

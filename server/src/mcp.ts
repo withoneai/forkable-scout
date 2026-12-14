@@ -12,6 +12,7 @@ import { one, q } from "./db.js";
 import { chatTurn } from "./chat.js";
 import { startRun, stageOf, type HuntRow } from "./engine/run.js";
 import { columnsOf, extraFor, type Column, type Extra } from "./engine/columns.js";
+import { NPM_PACKAGE } from "./npm.js";
 
 export const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -291,7 +292,7 @@ const which = (bin: string) => { const r = spawnSync("which", [bin], { encoding:
 /** The command an agent runs to reach Scout: this package's own launcher, so its config never holds a token. */
 function bridge(a: Agent): { command: string; args: string[] } {
   const bin = process.env.SCOUT_BIN ?? [resolve(ROOT, "bin/scout.js"), resolve(ROOT, "pkg/bin/scout.js")].find((f) => existsSync(f));
-  return bin ? { command: process.execPath, args: [bin, "mcp", "--agent", a] } : { command: "npx", args: ["-y", "@krishp/scout", "mcp", "--agent", a] };
+  return bin ? { command: process.execPath, args: [bin, "mcp", "--agent", a] } : { command: "npx", args: ["-y", NPM_PACKAGE, "mcp", "--agent", a] };
 }
 function jsonEdit(file: string, fn: (j: Record<string, unknown>) => void) {
   let j: Record<string, unknown> = {};

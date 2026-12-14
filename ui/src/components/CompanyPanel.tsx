@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { IconBuilding, IconCalendar, IconCash, IconCheck, IconExternalLink, IconMail, IconMapPin, IconNote, IconQuestionMark, IconStack2, IconUsers, IconWorld, IconX, IconCopy, IconBrandLinkedin, IconBan, IconThumbUp } from "@tabler/icons-react";
-import { api, extraFor, fmtMoney, STAGES, type Company, type Person } from "../lib/api";
+import { api, extraFor, fmtMoney, LEGACY_STAGES, STAGES, stageLabel, type Company, type Person } from "../lib/api";
 import { appLogo } from "./AppsDialog";
 import { Conversation } from "../screens/People";
 import { useStore } from "../lib/store";
@@ -29,7 +29,7 @@ export function CompanyPanel({ id, onClose }: { id: string; onClose: () => void 
   if (!data) return <div className="panel"><div className="panel-head"><Spinner /></div></div>;
   const c = data.company;
   const busy = c.status === "reading" || c.status === "judging" || c.status === "found";
-  const setStage = async (stage: Company["stage"]) => { await api(`/companies/${c.id}`, { method: "PATCH", json: { stage } }); await refresh(); await load(); toast(stage === "skipped" ? "Moved to Skipped" : stage === "kept" ? "Kept for review" : `Moved to ${STAGES.find((s) => s.key === stage)?.label ?? stage}`); };
+  const setStage = async (stage: Company["stage"]) => { await api(`/companies/${c.id}`, { method: "PATCH", json: { stage } }); await refresh(); await load(); toast(stage === "skipped" ? "Moved to Skipped" : stage === "kept" ? "Kept for review" : `Moved to ${stageLabel(stage)}`); };
   const saveNotes = async () => { if (notes === null || notes === (c.notes ?? "")) return; await api(`/companies/${c.id}`, { method: "PATCH", json: { notes } }); await load(); await refresh(); toast("Notes saved"); };
   const crm = (["hubspot", "attio"] as const).filter((k) => c.crm?.[k]?.id);
   const myRating = rating === undefined ? c.rating : rating;
@@ -86,7 +86,7 @@ export function CompanyPanel({ id, onClose }: { id: string; onClose: () => void 
           <span className="field-label"><IconStack2 size={16} />CRM</span><span className="field-value">{crm.length ? crm.map((k) => <a key={k} className="crm-tag" href={c.crm?.[k]?.url ?? undefined} target="_blank" rel="noreferrer"><img src={appLogo(k)} alt="" width={12} height={12} />{k === "hubspot" ? "HubSpot" : "Attio"}<IconExternalLink size={11} /></a>) : <span className="faint">Not pushed yet</span>}</span>
         </div>
         {(c.also?.length ?? 0) > 0 && (
-          <div className="also-box"><b>Also in {c.also!.length === 1 ? "another hunt" : `${c.also!.length} other hunts`}:</b> {c.also!.map((a, i) => <span key={a.huntId}>{i ? ", " : ""}<button className="link-btn" onClick={() => setHuntId(a.huntId)}>{a.hunt}</button> <span className="faint">({a.stage !== "new" ? STAGES.find((s) => s.key === a.stage)?.label : a.status.replace("_", " ")})</span></span>)}. Check before you email them twice.</div>
+          <div className="also-box"><b>Also in {c.also!.length === 1 ? "another hunt" : `${c.also!.length} other hunts`}:</b> {c.also!.map((a, i) => <span key={a.huntId}>{i ? ", " : ""}<button className="link-btn" onClick={() => setHuntId(a.huntId)}>{a.hunt}</button> <span className="faint">({a.stage !== "new" ? stageLabel(a.stage) : a.status.replace("_", " ")})</span></span>)}. Check before you email them twice.</div>
         )}
 
         {!busy && (
@@ -164,7 +164,7 @@ export function CompanyPanel({ id, onClose }: { id: string; onClose: () => void 
       )}
       <div className="panel-foot">
         <select className="plain-select" value={c.stage} onChange={(e) => setStage(e.target.value as Company["stage"])} title="Where it is in your review">
-          {STAGES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+          {[...STAGES, ...LEGACY_STAGES.filter((s) => s.key === c.stage)].map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
         </select>
         <span className="spacer" />
         {!c.competitor && !busy && <button className="btn md" onClick={() => setMarking(true)} title="Leave it out of every hunt"><IconBan size={14} />Mark as competitor</button>}

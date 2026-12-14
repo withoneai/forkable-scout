@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 // macOS: the login Keychain, through /usr/bin/security. The value goes in on
 // stdin (`security -i`), never on a command line another process could read,
 // base64 encoded so no quoting can break it. Elsewhere, or when the Keychain
-// refuses: SEARCH_HOME/connect.env, mode 0600. An index (SEARCH_HOME/connect.json,
+// refuses: SCOUT_HOME/connect.env (~/.scout by default), mode 0600. An index (SCOUT_HOME/connect.json,
 // also 0600) keeps names, where each is stored, when it changed and its last
 // four characters. Never the value.
 
@@ -72,7 +72,7 @@ export class ConnectStore {
 
   constructor(home: string, forced?: "keychain" | "file", private readonly security: SecurityRunner = runSecurity) {
     this.preferred = forced === "file" ? "file" : forced === "keychain" ? "keychain" : process.platform === "darwin" && existsSync("/usr/bin/security") ? "keychain" : "file";
-    // Two SEARCH_HOMEs on one machine keep two Connect apps apart.
+    // Two SCOUT_HOMEs on one machine keep two Connect apps apart.
     const homeId = createHash("sha1").update(home).digest("hex").slice(0, 10);
     this.account = (name) => `${homeId}/${name}`;
     this.indexPath = join(home, "connect.json");

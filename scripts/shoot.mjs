@@ -2,7 +2,7 @@
 // node scripts/shoot.mjs [outDir] [path...]
 import { chromium } from "playwright";
 const out = process.argv[2] ?? "/tmp/scout-shots";
-const paths = process.argv.slice(3).length ? process.argv.slice(3) : ["/", "/start", "/setup/connect", "/app/companies", "/app/people", "/app/review", "/app/hunts/new", "/app/sources", "/app/activity"];
+const paths = process.argv.slice(3).length ? process.argv.slice(3) : ["/", "/start", "/setup/connect", "/app/get-ready", "/app/companies", "/app/people", "/app/pipeline", "/app/playbook", "/app/hunts/new", "/app/sources", "/app/logs"];
 const base = process.env.SCOUT_URL ?? "http://localhost:5690";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 for (const theme of (process.env.THEMES ?? "light,dark").split(",")) {

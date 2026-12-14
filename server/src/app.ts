@@ -3,12 +3,12 @@ import { resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { checkConnectField, CONNECT_FIELDS, type ConnectFieldName } from "./connect-fields.js";
-import { creator, isConfigured, missing, profileOf, reloadConnect, resolved, store } from "./connect.js";
+import { activeDefault, connectMode, creator, forgetSignIn, isConfigured, missing, profileOf, redirectUri, reloadConnect, resolved, signInLive, store } from "./connect.js";
 import type { ConnectName } from "./connect-store.js";
 import { ENGINES, aiStatus, askJson, claudeHealth, setEngine, type EngineId } from "./claude.js";
-import { EDGE_URL, PORT, ROOT, TRANSPORT, UI_URL, VERSION, connectEnv, localRedirectUri } from "./config.js";
+import { PORT, ROOT, UI_URL, VERSION, connectEnv } from "./config.js";
 import { one, q } from "./db.js";
-import { connections, edge, getOneConnect, titleOf } from "./one.js";
+import { connections, getOneConnect, titleOf } from "./one.js";
 import { benchedReason, clearBench, JOB_LABELS, JOBS, type Job } from "./engine/apps.js";
 import { DRAFT_SYSTEM, draftUser, type Draft } from "./engine/prompts.js";
 import { findPeopleFor, newId, startFill, startRun, stopRun, stageOf, type HuntRow } from "./engine/run.js";
@@ -21,6 +21,7 @@ import { playbookRoutes } from "./playbook.js";
 import { addItem } from "./engine/learn.js";
 import { chatRoutes } from "./chat.js";
 import { adopt } from "./owners.js";
+import { sampleRoutes } from "./demo.js";
 import { AGENTS, agentStatus, handleMcp, installAgent, mintToken, pkceOk, sha, tokenName, userForToken, type Agent } from "./mcp.js";
 
 type Env = { Variables: { sid: string; bearer: string | null } };
@@ -56,13 +57,16 @@ app.use("*", async (c, next) => {
   await next();
 });
 
+// The sample hunt (demo.ts): answers for the sample user before any route below can reach One.
+sampleRoutes(app);
+
 /** This browser's user, created on first need. */
 async function userFor(c: Context<Env>): Promise<string> {
   const sid = c.get("sid");
   if (!sid) throw fail(401, "Sign in first.");
   const row = await one<{ user_id: string }>("select user_id from sessions where sid = $1", [sid]);
   if (row) return row.user_id;
-  const id = TRANSPORT === "cli" ? "usr_local" : newId("usr");
+  const id = newId("usr");
   await q("insert into users (id) values ($1) on conflict do nothing", [id]);
   await q("insert into sessions (sid, user_id) values ($1,$2) on conflict (sid) do update set user_id = excluded.user_id", [sid, id]);
   return id;
@@ -75,14 +79,22 @@ async function sessionUser(c: Context<Env>): Promise<string | null> {
   return (await one<{ user_id: string }>("update sessions set last_seen_at = now() where sid = $1 returning user_id", [sid]))?.user_id ?? null;
 }
 
+/** Why this browser's last sign-in on Scout's own app ended, when One ended it. */
+async function endedNote(c: Context<Env>): Promise<string | null> {
+  const dc = activeDefault();
+  const sid = c.get("sid");
+  if (!dc || !sid) return null;
+  const row = await one<{ user_id: string }>("select user_id from sessions where sid = $1", [sid]);
+  return row ? dc.store.ended(row.user_id).catch(() => null) : null;
+}
+
 async function signedIn(c: Context<Env>): Promise<string | null> {
   const bearer = c.get("bearer");
   if (bearer) return userForToken(bearer);
-  if (TRANSPORT === "cli") return userFor(c);
   const uid = await sessionUser(c);
   if (!uid) return null;
-  const cu = await one("select 1 from connect_users where user_id = $1", [uid]);
-  return cu ? uid : null;
+  // signed in only on the Connect app Scout runs now (a sign-in from another app, or the retired hosted one, asks again)
+  return (await signInLive(uid)) ? uid : null;
 }
 async function requireUser(c: Context<Env>): Promise<string> {
   const u = await signedIn(c);
@@ -104,9 +116,15 @@ app.get("/api/me", async (c) => {
   const user = uid ? await one<{ id: string; name: string | null; email: string | null; avatar_url: string | null }>("select id, name, email, avatar_url from users where id = $1", [uid]) : null;
   return c.json({
     signedIn: !!uid,
-    user: user ? { name: user.name ?? (TRANSPORT === "cli" ? "You" : null), email: user.email, avatarUrl: user.avatar_url } : null,
-    connect: { configured: isConfigured() || TRANSPORT !== "connect" },
-    mode: TRANSPORT,
+    user: user ? { name: user.name, email: user.email, avatarUrl: user.avatar_url } : null,
+    // configured: Sign in with One works now (Scout's own app needs nothing; your own app once complete)
+    connect: { configured: !!getOneConnect() },
+    // default: Scout's own Connect app; own: yours (pnpm connect); off: SCOUT_CONNECT=off
+    mode: connectMode(),
+    // npx @krishp/scout (the packed build), as opposed to a copy of the repo
+    packaged: !!process.env.SCOUT_UI_DIST,
+    // One ended this browser's last sign-in (revoked, or 30 days unused): said once on the sign-in screen
+    signInNote: uid ? null : await endedNote(c),
     claude: claudeHealth().ok,
     claudeIssue: claudeHealth().issue,
     ai: { id: claudeHealth().id, name: claudeHealth().name },
@@ -129,7 +147,7 @@ app.post("/api/signout", async (c) => {
   // Signing out forgets this browser and the app sign-in. Your hunts stay: signing in again with
   // the same One account brings them back.
   if (uid) {
-    await q("delete from connect_users where user_id = $1", [uid]);
+    await forgetSignIn(uid);
     await q("delete from sessions where sid = $1", [c.get("sid")]);
   }
   deleteCookie(c, SID, { path: "/" });
@@ -143,9 +161,11 @@ function setupStatus() {
   const env = connectEnv();
   const cr = creator.get();
   return {
+    // configured: your own app is complete (Scout's own app needs no setup and is not shown here)
     configured: isConfigured(),
+    mode: connectMode(),
     hasApp: !!resolved.ONE_CLIENT_ID,
-    redirectUri: resolved.ONE_REDIRECT_URI ?? localRedirectUri(),
+    redirectUri: redirectUri(),
     storage: store.preferred,
     missing: missing(),
     fields: CONNECT_FIELDS.map((f) => {
@@ -178,7 +198,7 @@ app.post("/api/setup/connect", async (c) => {
   }
   if (Object.keys(errors).length) return c.json({ error: { message: "Some values are not in the right format.", fields: errors } }, 400);
   if (!Object.keys(values).length) throw fail(400, "Nothing to save.");
-  await store.set({ ...values, ONE_REDIRECT_URI: resolved.ONE_REDIRECT_URI ?? localRedirectUri() });
+  await store.set({ ...values, ONE_REDIRECT_URI: redirectUri() });
   await reloadConnect();
   return c.json(setupStatus());
 });
@@ -198,13 +218,6 @@ app.delete("/api/setup/connect/:name", async (c) => {
 // ---------- Sign in with One ----------
 
 app.get("/api/one/authorize", async (c) => {
-  if (TRANSPORT === "hosted") {
-    await userFor(c);
-    const nonce = newId("n");
-    setCookie(c, "scout_nonce", nonce, { httpOnly: true, sameSite: "Lax", path: "/", maxAge: 900 });
-    const back = `http://localhost:${PORT}/api/one/hosted`;
-    return c.redirect(`${EDGE_URL}/authorize?back=${encodeURIComponent(back)}&nonce=${encodeURIComponent(nonce)}`, 302);
-  }
   const oc = getOneConnect();
   if (!oc) return c.redirect(`${UI_URL}/setup/connect`, 302);
   await userFor(c);
@@ -229,28 +242,6 @@ app.get("/api/one/callback", async (c) => {
     return c.redirect(`${UI_URL}/app`, 302);
   }
   return c.redirect(`${UI_URL}/start?one_connect=${result.outcome}`, 302);
-});
-
-/** Hosted mode: Scout's edge sends the person back here with the session it signed for them. */
-app.get("/api/one/hosted", async (c) => {
-  const uid = await userFor(c);
-  const nonce = getCookie(c, "scout_nonce");
-  deleteCookie(c, "scout_nonce", { path: "/" });
-  const session = c.req.query("session");
-  const err = c.req.query("error");
-  if (err || !session || !nonce || c.req.query("nonce") !== nonce) return c.redirect(`${UI_URL}/start?one_connect=${err === "denied" ? "denied" : "error"}`, 302);
-  await q(`insert into connect_users (user_id, reference, connect_user_id, updated_at) values ($1,$2,null,now())
-           on conflict (user_id) do update set reference = excluded.reference, updated_at = now()`, [uid, `hosted:${session}`]);
-  clearBench(uid);
-  try {
-    const r = await edge(uid, "/me");
-    if (r.ok) {
-      const w = (await r.json()) as { user?: { id?: string; name?: string; email?: string } };
-      await q("update users set name = coalesce($2, name), email = coalesce($3, email) where id = $1", [uid, w.user?.name ?? null, w.user?.email?.toLowerCase() ?? null]);
-      await adopt(uid, w.user?.id);
-    }
-  } catch (e) { console.error("[scout] sign-in profile:", (e as Error).message); }
-  return c.redirect(`${UI_URL}/app`, 302);
 });
 
 // ---------- sources: what is connected, and what Scout uses each for ----------

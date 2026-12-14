@@ -9,3 +9,4 @@ ui/dist-site
 .wrangler
 *.tgz
 pkg/dist
+pkg/connect-broker

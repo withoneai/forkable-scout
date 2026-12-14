@@ -1,4 +1,4 @@
-// Scout's own Postgres, on this computer: ~/.scout/db, started on demand.
+// Scout's own Postgres, on this computer: $SCOUT_HOME/db (~/.scout/db by default), started on demand.
 // Every lead, page and call lives here and nowhere else.
 
 import { randomBytes } from "node:crypto";
@@ -15,7 +15,7 @@ const DB_NAME = "scout";
 const LEGACY_PASSWORD = "scout";
 
 /**
- * This computer's database password: made here the first time, kept in ~/.scout/pg.json with mode 0600.
+ * This computer's database password: made here the first time, kept in $SCOUT_HOME/pg.json with mode 0600.
  * It is only a password, never data.
  */
 const pgFile = () => resolve(HOME, "pg.json");
@@ -115,7 +115,7 @@ export async function bootDb(log: (l: string) => void): Promise<Db> {
       if (fresh && !initPw) { initPw = newPassword(); savePassword(initPw); }
       embedded = new Ctor({ databaseDir: dataDir, user: USER, password: initPw ?? LEGACY_PASSWORD, port: PG_PORT, persistent: true, onLog: () => {}, onError: () => {} });
       if (fresh) {
-        log("[scout] creating your local database in ~/.scout/db");
+        log(`[scout] creating your local database in ${dataDir}`);
         await embedded.initialise();
       }
       await embedded.start();
@@ -166,6 +166,22 @@ create table if not exists connect_users (
   user_id text primary key references users(id) on delete cascade,
   reference text not null,
   connect_user_id text,
+  updated_at timestamptz not null default now()
+);
+-- The Connect app that made the sign-in (its client id). A sign-in counts only for the app Scout runs now.
+alter table connect_users add column if not exists client_id text;
+-- Scout's own Connect app (token mode, default-connect.ts): each person's access and refresh token,
+-- sealed with AES-256-GCM. The key is never in the database (Keychain scout.tokens, or connect-seal.key).
+-- sealed is null once One ended the sign-in (ended_at, ended_reason say when and why).
+create table if not exists connect_tokens (
+  user_id text primary key references users(id) on delete cascade,
+  sealed text,
+  expires_at timestamptz,
+  connect_user_id text,
+  client_id text,
+  ended_at timestamptz,
+  ended_reason text,
+  refresh_pending_at timestamptz,
   updated_at timestamptz not null default now()
 );
 create table if not exists hunts (

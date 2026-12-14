@@ -1,5 +1,5 @@
-// The chat panel, on the right of every screen (⌘J). Copied from forkable-search's ChatDock:
-// a "Looking at" line says what the AI sees, every claim links to the company it is about, and
+// Ask, the chat panel on the right of every screen: closed until you open it (⌘J or the Ask button).
+// A "Looking at" line says what the AI sees, every claim links to the company it is about, and
 // the steps show while it works. From Rill and Twenty: the AI never acts; it proposes cards and
 // the click is the only thing that changes anything, then the card turns into a receipt line.
 

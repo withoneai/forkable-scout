@@ -10,6 +10,7 @@ import { one, pool, q } from "./db.js";
 import { cellsOf, columnsOf, extraFor, type Column, type Extra } from "./engine/columns.js";
 import { cutOffOf, newId, resumeRun, type HuntRow } from "./engine/run.js";
 import { othersHere, tidyOwners } from "./owners.js";
+import { NPM_PACKAGE } from "./npm.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type App = Hono<any>;
@@ -35,7 +36,7 @@ export async function latestVersion(): Promise<string | null> {
   if (Date.now() - latest.at < 6 * 3600_000) return latest.v;
   latest.at = Date.now();
   try {
-    const r = await fetch("https://registry.npmjs.org/@krishp/scout/latest", { signal: AbortSignal.timeout(4000) });
+    const r = await fetch(`https://registry.npmjs.org/${NPM_PACKAGE}/latest`, { signal: AbortSignal.timeout(4000) });
     if (r.ok) latest.v = ((await r.json()) as { version?: string }).version ?? null;
   } catch { /* offline */ }
   return latest.v;

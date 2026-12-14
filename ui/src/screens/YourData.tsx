@@ -7,6 +7,7 @@ import { api, download, fmtBytes, type DataInfo } from "../lib/api";
 import { useStore } from "../lib/store";
 import { Modal } from "../components/Dialogs";
 import { Spinner } from "../components/bits";
+import { NPM_PACKAGE } from "../lib/npm";
 
 const KIND: Record<string, string> = { daily: "Daily", weekly: "Weekly", update: "Before an update", restore: "Before a restore", manual: "Made by you" };
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -97,7 +98,7 @@ export function YourData() {
               ))}
             </div>
           </section>
-          <p className="faint" style={{ fontSize: 12 }}>Scout {d.version}{d.update && d.latest ? ` · ${d.latest} is out: run npm i -g @krishp/scout` : ""}</p>
+          <p className="faint" style={{ fontSize: 12 }}>Scout {d.version}{d.update && d.latest ? ` · ${d.latest} is out: run npm i -g ${NPM_PACKAGE}` : ""}</p>
         </div>
       </div>
       {restoreOf && (

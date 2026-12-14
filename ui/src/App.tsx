@@ -16,19 +16,23 @@ import { Activity, Sources } from "./screens/Sources";
 import { Agents } from "./screens/Agents";
 import { Chats } from "./screens/Chats";
 import { YourData } from "./screens/YourData";
+import { GetReady, Home } from "./screens/GetReady";
 import { PitchPage } from "./screens/Pitch";
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const loc = useLocation();
-  useEffect(() => { api<Me>("/me").then(setMe).catch(() => setMe({ signedIn: false, user: null, connect: { configured: false }, claude: false })); }, [loc.pathname]);
+  useEffect(() => {
+    const none: Me = { signedIn: false, user: null, connect: { configured: false }, claude: false };
+    void Promise.all([api<Me>("/me").catch(() => none), api<Me["sample"]>("/sample").catch(() => undefined)]).then(([m, sample]) => setMe({ ...m, sample }));
+  }, [loc.pathname]);
   if (!me) return <div className="empty" style={{ height: "100vh" }}><Spinner size={18} /></div>;
   return (
     <Routes>
-      {/* Hosted Scout runs on the person's own computer: no landing page, no setup, just Continue with One. */}
-      <Route path="/" element={me.mode === "hosted" ? <Navigate to="/app" replace /> : <Landing />} />
+      {/* npx Scout (and the keyless demo) runs on the person's own computer: no landing page, straight to the app. */}
+      <Route path="/" element={me.packaged || me.sample?.demo ? <Navigate to="/app" replace /> : <Landing />} />
       <Route path="/start" element={me.signedIn ? <Navigate to="/app" replace /> : <Start me={me} />} />
-      <Route path="/setup/connect" element={me.mode === "hosted" ? <Navigate to="/start" replace /> : <Setup />} />
+      <Route path="/setup/connect" element={<Setup />} />
       <Route path="/app/*" element={me.signedIn ? <StoreProvider me={me}><AppRoutes /></StoreProvider> : <Navigate to="/start" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
@@ -39,7 +43,8 @@ function AppRoutes() {
   return (
     <Routes>
       <Route element={<Shell />}>
-        <Route index element={<Navigate to="companies" replace />} />
+        <Route index element={<Home />} />
+        <Route path="get-ready" element={<GetReady />} />
         <Route path="companies" element={<Companies />} />
         <Route path="people" element={<People />} />
         <Route path="pipeline" element={<Pipeline />} />

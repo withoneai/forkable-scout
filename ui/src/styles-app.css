@@ -126,3 +126,45 @@
 /* Scout 0.6: thread saved to Gmail drafts */
 .drafted-note { margin: 4px 0 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--amber-soft); color: var(--font-primary); font-size: 13px; line-height: 1.5; }
 .ask-preview .dock-q { background: var(--bg-primary); border: 1px solid var(--border-medium); }
+
+/* Scout 0.6.2: Get ready (first run, before the needed apps are connected) */
+.ready { max-width: 720px; margin: 0 auto; padding: 36px 24px 64px; display: flex; flex-direction: column; gap: 14px; }
+.ready-title { font-weight: 400; font-size: 28px; line-height: 34px; letter-spacing: -0.02em; margin: 0 0 10px; }
+.ready-count { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--font-secondary); font-weight: 500; }
+.ready-dots { display: inline-flex; gap: 3px; }
+.ready-dots > span { width: 14px; height: 4px; border-radius: 2px; background: var(--border-strong); }
+.ready-dots > span.on { background: var(--accent); }
+.ready-step { display: flex; gap: 14px; padding: 16px 18px; border: 1px solid var(--border-medium); border-radius: var(--r-md); background: var(--bg-primary); }
+.ready-step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ready-step-title { font-size: 14px; font-weight: 600; color: var(--font-primary); line-height: 22px; }
+.ready-step .muted { line-height: 1.5; }
+.ready-mark { width: 22px; height: 22px; flex-shrink: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: var(--font-secondary); border: 1px solid var(--border-strong); background: var(--bg-primary); }
+.ready-mark.done { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ready-apps { margin-top: 8px; overflow: hidden; }
+.ready-app { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 12px; }
+.ready-app + .ready-app { border-top: 1px solid var(--border-light); }
+.ready-logos { width: 46px; display: inline-flex; gap: 4px; flex-shrink: 0; }
+.ready-logos img { border-radius: 5px; background: #fff; padding: 1px; }
+.ready-app-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ready-app-title { font-weight: 500; }
+.ready-app-text .faint { font-size: 12px; }
+.ready-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+.ready-actions .faint { font-size: 12px; }
+.ready-engines { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.ready-find { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.ready-find .ready-actions { margin-top: 0; }
+.ready-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.ready-chip { height: auto; min-height: 26px; padding: 3px 10px; text-align: left; color: var(--font-secondary); background: var(--bg-primary); }
+.ready-chip:hover { color: var(--font-primary); border-color: var(--border-strong); }
+@media (max-width: 720px) { .ready { padding: 24px 16px 48px; } .ready-step { padding: 14px; gap: 10px; } }
+
+/* Scout 0.6.2: the sample hunt's bar and its sign-in prompt */
+.sample-bar { flex-shrink: 0; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px 4px 16px; background: var(--amber-soft); border-bottom: 1px solid color-mix(in srgb, var(--amber) 25%, transparent); color: var(--font-primary); font-size: 13px; }
+.sample-bar b { font-weight: 600; }
+.sample-bar .faint { color: var(--font-secondary); }
+.sample-bar .btn { height: 26px; }
+@media (max-width: 720px) { .sample-bar .hide-sm { display: none; } }
+.start-sample { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; font-weight: 500; color: var(--accent-text); border-radius: 8px; }
+.start-sample:hover { background: var(--bg-hover); }
+/* above any open popover (Find more, a column menu) that asked for it */
+.overlay:has(.sample-prompt) { z-index: 90; }

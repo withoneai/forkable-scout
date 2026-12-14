@@ -9,7 +9,7 @@ import { ColumnForm, Popover, tableColumns, type ColDef } from "../components/Co
 // D22, the Pipeline: New → Kept → Contacted → Replied → Meeting, like a CRM. Sending an email moves a
 // company to Contacted, and a reply moves it to Replied, by themselves. Fields picks what each card
 // shows (any table column, in your order); + New field adds a column to the table and to the cards.
-const LANES = STAGES.filter((s) => s.key !== "with_founder");
+const LANES = STAGES;
 const NOT_ON_CARDS = new Set(["why", "people", "crm"]);
 const DEFAULT_FIELDS = ["fit", "sells"];
 

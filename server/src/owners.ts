@@ -1,6 +1,8 @@
 // Who owns what. Hunts belong to the One account that signed in, never to one browser's cookie:
 // a new browser, a cleared cookie or signing out and back in finds the same hunts again.
 
+import { HOME } from "./config.js";
+import { movePair } from "./default-connect.js";
 import { one, pool, q } from "./db.js";
 
 /** Every table whose rows belong to one person. */
@@ -23,6 +25,8 @@ export async function moveUser(from: string, to: string): Promise<void> {
     if (theirs && (!mine || theirs.updated_at > mine.updated_at)) {
       await c.query("delete from connect_users where user_id = $1", [to]);
       await c.query("update connect_users set user_id = $2 where user_id = $1", [from, to]);
+      // Scout's own app: the sealed pair goes with the sign-in, sealed again under the new id
+      await movePair(c, from, to, HOME);
     } else if (theirs) {
       await c.query("delete from connect_users where user_id = $1", [from]);
     }
@@ -64,14 +68,14 @@ export async function adopt(sessionUser: string, oneUserId: string | null | unde
 export async function tidyOwners(log: (l: string) => void): Promise<void> {
   const dupes = (await q<{ one_user_id: string; ids: string[] }>(
     `select one_user_id, array_agg(id order by (select count(*) from hunts h where h.user_id = users.id) desc, created_at) ids
-     from users where one_user_id is not null group by one_user_id having count(*) > 1`)).rows;
+     from users where one_user_id is not null and id <> 'usr_sample' group by one_user_id having count(*) > 1`)).rows;
   for (const d of dupes) {
     const [keep, ...rest] = d.ids;
     for (const r of rest) await moveUser(r, keep!);
     log(`[scout] joined ${rest.length + 1} sign-ins of the same One account into one`);
   }
   const gone = await q(
-    `delete from users u where u.id <> 'usr_local' and u.one_user_id is null and u.created_at < now() - interval '1 hour'
+    `delete from users u where u.id not in ('usr_local', 'usr_sample') and u.one_user_id is null and u.created_at < now() - interval '1 hour'
        and not exists (select 1 from connect_users x where x.user_id = u.id)
        and not exists (select 1 from hunts x where x.user_id = u.id)
        and not exists (select 1 from cli_tokens x where x.user_id = u.id)`);
@@ -88,7 +92,7 @@ export async function othersHere(userId: string) {
        (select count(*) from people p where p.user_id = u.id) people,
        (select count(*) from chats ch where ch.user_id = u.id) chats,
        (select coalesce(array_agg(name order by created_at), '{}') from hunts h where h.user_id = u.id) names
-     from users u where u.id <> $1 and exists (select 1 from hunts h where h.user_id = u.id)
+     from users u where u.id <> $1 and u.id <> 'usr_sample' and exists (select 1 from hunts h where h.user_id = u.id)
      order by u.created_at`, [userId])).rows.map((r) => ({
     id: r.id, name: r.name, email: r.email, hunts: Number(r.hunts), companies: Number(r.companies), people: Number(r.people), chats: Number(r.chats), names: r.names,
   }));

@@ -213,22 +213,22 @@ export function FindMorePopover({ anchor, onClose }: { anchor: DOMRect; onClose:
 }
 
 /** "Send feedback": an email from your Gmail to the Scout team, with the version and the screen. No lead data. */
+/** Feedback opens a new GitHub issue, filled in, in your browser: nothing is sent from your accounts, and no lead data. */
 export function FeedbackDialog({ onClose }: { onClose: () => void }) {
-  const { toast, version } = useStore();
+  const { version } = useStore();
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const send = async () => {
-    setBusy(true); setErr(null);
-    try { await api("/feedback", { method: "POST", json: { text, screen: location.pathname, version: version?.version } }); toast("Thanks. Sent to the Scout team."); onClose(); }
-    catch (e) { setErr((e as Error).message); setBusy(false); }
-  };
+  const [base, setBase] = useState<string | null>(null);
+  useEffect(() => { void api<{ url: string }>("/feedback").then((r) => setBase(r.url)).catch(() => setBase("https://github.com/withoneai/forkable-scout/issues/new")); }, []);
+  const words = text.trim();
+  const title = words.split("\n")[0]!.slice(0, 80) || "Feedback";
+  const body = `${words}\n\n---\nScout ${version?.version ?? ""} · screen: ${location.pathname}`;
+  const href = base ? `${base}${base.includes("?") ? "&" : "?"}${new URLSearchParams({ title, body })}` : undefined;
   return (
     <Modal title="Send feedback" icon={<IconMessage2 size={16} style={{ color: "var(--font-tertiary)" }} />} onClose={onClose} width={520}
-      foot={<><span className="faint" style={{ fontSize: 12, flex: 1 }}>Sent from your Gmail to the Scout team, with the version and this screen's name. No lead data.</span><button className="btn md" onClick={onClose}>Cancel</button><button className="btn md primary" disabled={busy || !text.trim()} onClick={send}>{busy && <Spinner size={12} />}Send</button></>}>
+      foot={<><span className="faint" style={{ fontSize: 12, flex: 1 }}>Opens a new GitHub issue with this text, the version and this screen's name. No lead data.</span><button className="btn md" onClick={onClose}>Cancel</button>
+        <a className="btn md primary" href={words ? href : undefined} aria-disabled={!words || !href} style={!words || !href ? { opacity: 0.5, pointerEvents: "none" } : undefined} target="_blank" rel="noreferrer" onClick={() => setTimeout(onClose, 0)}>Open issue<IconExternalLink size={12} /></a></>}>
       <div className="form-col">
         <textarea className="textarea" rows={6} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="What's broken, confusing, or missing?" />
-        {err && <span className="col-err">{err}</span>}
       </div>
     </Modal>
   );

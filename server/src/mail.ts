@@ -1,4 +1,3 @@
-import { VERSION } from "./config";
 // Email from Scout: what you sell (your pitch), why each hunt cares (its angle), drafts written
 // from the quotes Scout found, sending through your own Gmail, and the threads Scout started.
 //
@@ -8,6 +7,7 @@ import { VERSION } from "./config";
 
 import type { Context, Hono } from "hono";
 import { AIUnavailable, askJson } from "./claude.js";
+import { VERSION } from "./config.js";
 import { one, q } from "./db.js";
 import { extraFor, columnsOf, type Extra } from "./engine/columns.js";
 import { readSite, type Ctx } from "./engine/apps.js";
@@ -29,8 +29,11 @@ export const GMAIL = {
   /** One's Create Draft: builds the message and saves it in Gmail Drafts. Answers { draftId, messageId, threadId }. */
   draft: { id: "conn_mod_def::GGZUe0SIuk8::nhwEKp2cQ6uARsH3513VeQ", method: "POST", path: "/v1/gmail/create-draft" },
 } as const;
-/** Where "Send feedback" goes. */
-export const FEEDBACK_TO = "krish@withone.ai";
+/**
+ * Where "Send feedback" goes: a new GitHub issue, filled in, opened in the browser (nothing is sent
+ * from your accounts). A fork points it at its own repo with SCOUT_FEEDBACK_URL.
+ */
+export const FEEDBACK_URL = process.env.SCOUT_FEEDBACK_URL?.trim() || "https://github.com/withoneai/forkable-scout/issues/new";
 
 export interface Pitch { id: string; name: string; one_line: string; who: string; ask: string; problems: string[]; proof: string; tone: string[]; signature: string; site: string | null; sources: string[]; is_default: boolean; booking_url: string | null; booking_when: "first" | "replies" | "never" }
 
@@ -225,7 +228,7 @@ export async function checkReplies(userId: string): Promise<{ checked: number; r
 
 /** Every 5 minutes: replies for everyone with threads (normally just you). */
 export async function checkAllReplies() {
-  const users = (await q<{ user_id: string }>("select distinct user_id from threads where last_at > now() - interval '45 days'")).rows;
+  const users = (await q<{ user_id: string }>("select distinct user_id from threads where last_at > now() - interval '45 days' and user_id <> 'usr_sample'")).rows;
   for (const u of users) { try { await checkReplies(u.user_id); } catch (e) { console.error("[scout] replies:", (e as Error).message); } }
 }
 
@@ -526,14 +529,9 @@ export function mailRoutes(app: App, requireUser: Need) {
     return c.json(await checkReplies(uid));
   });
 
-  /** "Send feedback": an email from your Gmail to the Scout team, with the version and screen, no lead data. */
-  app.post("/api/feedback", async (c) => {
-    const uid = await requireUser(c);
-    const b = (await c.req.json()) as { text?: string; screen?: string; version?: string };
-    const text = (b.text ?? "").trim().slice(0, 4000);
-    if (!text) throw fail(400, "Write your feedback first.");
-    const g = await gmailOf(uid);
-    await sendGmail(uid, g, { to: FEEDBACK_TO, subject: `Scout feedback (${VERSION})`, body: `${text}\n\n--\nScout ${VERSION}${b.screen ? ` · screen: ${String(b.screen).slice(0, 80)}` : ""}` });
-    return c.json({ ok: true });
+  /** "Send feedback": where the prefilled issue opens (the browser opens it; no lead data, nothing sent from here). */
+  app.get("/api/feedback", async (c) => {
+    await requireUser(c);
+    return c.json({ url: FEEDBACK_URL, version: VERSION });
   });
 }

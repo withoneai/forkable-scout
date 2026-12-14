@@ -2,15 +2,17 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { IconArrowRight, IconBrandGithub, IconCheck, IconCopy, IconMoon, IconSun } from "@tabler/icons-react";
 import { Logo, useTheme } from "../components/Shell";
-import { Preview } from "./Preview";
+import sampleLight from "../assets/landing/sample-light.png";
+import sampleDark from "../assets/landing/sample-dark.png";
 import butterfly from "../assets/ascii-butterfly.png";
 import largeAndSmall from "../assets/ascii-large-and-small.png";
+import { NPM_PACKAGE } from "../lib/npm";
 
 const STEPS = [
   { n: "01", t: "Say who you sell to", d: "One sentence. Claude Code turns it into filters and rules you can edit: stage, size, country, and the must-haves a company has to show on its own site." },
   { n: "02", t: "Scout finds and reads", d: "Exa finds companies by what they do. Firecrawl reads their home, integrations and careers pages. Your Claude Code checks each rule and keeps the quote." },
   { n: "03", t: "The right people", d: "Apollo or Hunter finds the person who owns the problem at each company that passed, with a work email. Only when you press Find people." },
-  { n: "04", t: "Emails checked twice", d: "ZeroBounce or Hunter checks every email the source did not already verify. Catch-all servers are marked, never hidden. Nothing is ever guessed." },
+  { n: "04", t: "A first email, ready", d: "ZeroBounce checks every email twice. Scout drafts the first email from your pitch and their own site. You press Send in Gmail, or Push to HubSpot or Attio." },
 ];
 const APPS = [
   { p: "exa", t: "Exa", j: "Finds companies by meaning, with HQ, size and funding" },
@@ -18,6 +20,8 @@ const APPS = [
   { p: "apollo", t: "Apollo", j: "Finds people by title and reveals work emails" },
   { p: "hunter", t: "Hunter", j: "People and emails by domain, and a second check" },
   { p: "zero-bounce", t: "ZeroBounce", j: "Says whether an email will land" },
+  { p: "gmail", t: "Gmail", j: "Sends the emails you approve and brings replies back. Only when you press Send" },
+  { p: "hubspot", t: "HubSpot or Attio", j: "Gets the companies and people you keep, with a note. Only when you press Push" },
   { p: "anthropic", t: "Claude Code, Codex or Gemini", j: "Your own subscription reads every page, with every tool turned off" },
 ];
 
@@ -27,7 +31,7 @@ const SITE = import.meta.env.VITE_SITE === "1";
 export function Landing() {
   const { dark, toggle } = useTheme();
   const [copied, setCopied] = useState(false);
-  const cmd = SITE ? "npx @krishp/scout" : "npm create forkable@latest scout";
+  const cmd = "npm create forkable@latest scout";
   const copy = async () => { try { await navigator.clipboard.writeText(cmd); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { /* blocked */ } };
   return (
     <div className="land">
@@ -39,13 +43,13 @@ export function Landing() {
               <span className="serif" style={{ fontSize: 17, letterSpacing: "-0.01em" }}>Scout</span>
             </Link>
             <span className="hide-sm" style={{ width: 1, height: 16, background: "var(--land-border-strong)" }} />
-            <a className="hide-sm" href="https://withone.ai" target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "var(--land-subtle)" }}>Part of Forkable</a>
+            <a className="hide-sm" href="https://forkable.dev" target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "var(--land-subtle)" }}>Part of Forkable</a>
           </div>
           <div className="land-links">
             <a href="#how">How it works</a><a href="#apps">Your apps</a><a href="#fork">{SITE ? "Get it" : "Fork it"}</a>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            <a className="land-icon" href="#fork" aria-label="GitHub"><IconBrandGithub size={16} /></a>
+            <a className="land-icon" href="https://github.com/withoneai/forkable-scout" target="_blank" rel="noreferrer" aria-label="GitHub"><IconBrandGithub size={16} /></a>
             <button className="land-icon" onClick={toggle} aria-label="Theme">{dark ? <IconSun size={16} /> : <IconMoon size={16} />}</button>
             {SITE ? <a className="land-open" href="#fork">Get Scout</a> : <Link className="land-open" to="/start">Open Scout</Link>}
           </div>
@@ -59,13 +63,13 @@ export function Landing() {
           <div style={{ display: "flex", justifyContent: "center" }}>
             <a href="#fork" className="pill"><span className="dot" style={{ background: "var(--land-forest)" }} /><span style={{ color: "var(--land-fg)", fontWeight: 500 }}>Free and open source</span><span style={{ width: 1, height: 12, background: "var(--land-border-strong)" }} />A Forkable business</a>
           </div>
-          <h1 className="display hero-title">Leads you can check<br className="hide-sm" /> <span style={{ color: "var(--land-forest)" }}>in ten seconds</span></h1>
-          <p className="hero-sub">Scout finds companies that fit your rules, reads their sites and shows a quote for every rule they pass. Then the people who own the problem, with emails checked twice. <span style={{ color: "var(--land-fg)" }}>It's a Forkable business, so you can fork it and run your own.</span></p>
+          <h1 className="display hero-title">Your next 50 customers<br className="hide-sm" /> <span style={{ color: "var(--land-forest)" }}>and who to email at each</span></h1>
+          <p className="hero-sub">Describe who you sell to in one sentence. Scout finds companies that fit, checks every rule with a quote from their own site, and finds the person who owns the problem with an email checked twice. <span style={{ color: "var(--land-fg)" }}>It's a Forkable business, so you can fork it and run your own.</span></p>
           <div className="hero-cta">
             <button className="term" onClick={copy} aria-label={`Copy ${cmd}`}><span style={{ opacity: 0.6 }}>$</span><span className="ellipsis">{cmd}</span>{copied ? <IconCheck size={14} /> : <IconCopy size={14} style={{ opacity: 0.7 }} />}</button>
             {SITE ? <a className="learn" href="#how">How it works<IconArrowRight size={14} /></a> : <Link className="learn" to="/start">Open Scout<IconArrowRight size={14} /></Link>}
           </div>
-          <p style={{ marginTop: 16, fontSize: 13, color: "var(--land-subtle)" }}>Runs on your own Claude Code, Codex or Gemini plan and your own app accounts. No API key to paste.</p>
+          <p style={{ marginTop: 16, fontSize: 13, color: "var(--land-subtle)" }}>Just want to use it? <span className="mono">npx {NPM_PACKAGE}</span>. Look first: <span className="mono">npx {NPM_PACKAGE} demo</span> opens a sample hunt.</p>
         </div>
 
         <div style={{ position: "relative", marginTop: 64 }}>
@@ -73,7 +77,7 @@ export function Landing() {
           <div style={{ position: "relative", maxWidth: 1200, margin: "0 auto", padding: "0 24px" }}>
             <div className="hero-window">
               <div style={{ width: 1440, transformOrigin: "top left", transform: "scale(var(--s))", height: "calc(860px * var(--s))", ["--s" as string]: "calc((min(100vw, 1200px) - 50px) / 1440px)" } as React.CSSProperties}>
-                <Preview height={860} />
+                <img src={dark ? sampleDark : sampleLight} alt="A sample hunt in Scout: 14 European fintechs that passed, each with stage, raised, HQ, LinkedIn and a check for every rule" width={1440} height={900} style={{ display: "block", width: 1440, height: 860, objectFit: "cover", objectPosition: "top left" }} />
               </div>
             </div>
           </div>
@@ -98,12 +102,12 @@ export function Landing() {
           <div className="land-card" style={{ padding: 28, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 28 }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <span className="kicker">Every claim has a quote</span>
-              <span className="display" style={{ fontSize: 26, lineHeight: 1.2 }}>Built with Merge. Proof found.</span>
-              <span style={{ color: "var(--land-muted)", lineHeight: 1.55, fontSize: 14 }}>Scout never says a company uses a vendor, hires for a role or lets an agent act unless the company's own pages say so. Click any row to see the words and the link.</span>
+              <span className="display" style={{ fontSize: 26, lineHeight: 1.2 }}>Bank feeds: CSV upload only. Proof found.</span>
+              <span style={{ color: "var(--land-muted)", lineHeight: 1.55, fontSize: 14 }}>Scout never says a company sells to finance teams, offers a free trial or still imports bank statements by hand unless the company's own pages say so. Click any row to see the words and the link.</span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 10, justifyContent: "center" }}>
-              <div className="quote" style={{ fontSize: 16 }}>“CRM sync is powered by Merge, so new CRMs arrive as Merge adds them.”</div>
-              <span className="src">fieldnote.io/docs/crm-sync</span>
+              <div className="quote" style={{ fontSize: 16 }}>“Upload your bank statements as CSV before you start the close.”</div>
+              <span className="src">ledgerline.example/help/bank-statements · sample hunt</span>
             </div>
           </div>
         </div>
@@ -113,8 +117,8 @@ export function Landing() {
         <div className="wrap" style={{ display: "flex", flexDirection: "column", gap: 32 }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 680 }}>
             <span className="kicker">Your apps, through One</span>
-            <h2 className="display" style={{ fontSize: 40, lineHeight: 1.1, margin: 0 }}>Your accounts. Your bill. Read only.</h2>
-            <p style={{ margin: 0, color: "var(--land-muted)", lineHeight: 1.6 }}>You connect your own apps once, on One's page. Scout asks for read access only and gets a key it can never see. If an app runs out of credits, Scout moves to the next one that can do the job.</p>
+            <h2 className="display" style={{ fontSize: 40, lineHeight: 1.1, margin: 0 }}>Your accounts. Your bill. Your click.</h2>
+            <p style={{ margin: 0, color: "var(--land-muted)", lineHeight: 1.6 }}>You connect your own apps once, on One's page. The research apps are read only. Gmail, HubSpot and Attio act only when you press Send or Push. Every call goes from your computer to One on your own sign-in, and if an app runs out of credits Scout moves to the next one that can do the job.</p>
           </div>
           <div className="grid3">
             {APPS.map((a) => (
@@ -130,13 +134,13 @@ export function Landing() {
       <section id="fork" className="band" style={{ padding: "96px 0 72px" }}>
         <div className="wrap" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 22, textAlign: "center" }}>
           <span className="kicker">{SITE ? "Run it on your computer" : "Run it yourself"}</span>
-          <h2 className="display" style={{ fontSize: 44, lineHeight: 1.08, margin: 0, maxWidth: SITE ? 820 : 680 }}>{SITE ? "One command. Continue with One. Your first leads in two minutes." : "Clone it. Make your Connect app. Find your first leads in ten minutes."}</h2>
+          <h2 className="display" style={{ fontSize: 44, lineHeight: 1.08, margin: 0, maxWidth: SITE ? 820 : 680 }}>{SITE ? "One command. Continue with One. Your first leads in minutes." : "Fork it. Continue with One. Find your first leads in minutes."}</h2>
           <div className="cmd" style={{ maxWidth: "100%", overflow: "hidden" }}>
             <span style={{ color: "var(--land-subtle)" }}>$</span><span className="ellipsis" style={{ maxWidth: 640 }}>{cmd}</span>
             <button className="icon-btn" onClick={copy}>{copied ? <IconCheck size={16} style={{ color: "var(--land-forest)" }} /> : <IconCopy size={16} />}</button>
           </div>
           <div style={{ display: "flex", gap: 22, flexWrap: "wrap", justifyContent: "center", color: "var(--land-muted)", fontSize: 14 }}>
-            {(SITE ? ["Leads stay in ~/.scout on your computer", "Needs Node 20+ and Claude Code, Codex or Gemini", "MIT licensed"] : ["Leads stay in ~/.scout on your computer", "Secrets in your macOS Keychain", "MIT licensed"]).map((t) => <span key={t} className="status"><IconCheck size={15} style={{ color: "var(--land-forest)" }} />{t}</span>)}
+            {(SITE ? ["Leads stay in ~/.scout on your computer", "Needs Node 22.12+ and Claude Code, Codex or Gemini", "MIT licensed"] : ["Leads stay in ~/.scout on your computer", "Secrets in your macOS Keychain", "MIT licensed"]).map((t) => <span key={t} className="status"><IconCheck size={15} style={{ color: "var(--land-forest)" }} />{t}</span>)}
           </div>
         </div>
       </section>

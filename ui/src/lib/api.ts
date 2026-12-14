@@ -1,4 +1,8 @@
-export interface Me { signedIn: boolean; user: { name: string | null; email: string | null; avatarUrl: string | null } | null; connect: { configured: boolean }; claude: boolean; claudeIssue?: string | null; ai?: { id: "claude" | "codex" | "gemini"; name: string }; mode?: "connect" | "cli" | "hosted" }
+export interface Me { signedIn: boolean; user: { name: string | null; email: string | null; avatarUrl: string | null } | null; connect: { configured: boolean }; claude: boolean; claudeIssue?: string | null; ai?: { id: "claude" | "codex" | "gemini"; name: string }; mode?: string; packaged?: boolean;
+  /** One ended this browser's last sign-in (revoked, or 30 days unused): one plain line for the sign-in screen. */
+  signInNote?: string | null;
+  /** The sample hunt (made-up companies): this browser is looking at it, and whether this Scout is the keyless demo (`pnpm start`). */
+  sample?: { active: boolean; demo: boolean; huntId: string } }
 export interface Hunt {
   id: string; name: string; prompt: string; countries: string[]; stages: string[]; employees_min: number | null; employees_max: number | null;
   must_haves: string[]; nice_to_haves: string[]; titles: string[]; leave_out: string[]; queries: string[]; max_companies: number;
@@ -55,8 +59,11 @@ export interface FitRuleResult { id: string; text: string; weight: number; verdi
 export type Stage = "new" | "kept" | "contacted" | "replied" | "meeting" | "with_founder" | "skipped";
 export const STAGES: { key: Stage; label: string; tone: string }[] = [
   { key: "new", label: "New", tone: "gray" }, { key: "kept", label: "Kept", tone: "green" }, { key: "contacted", label: "Contacted", tone: "blue" },
-  { key: "replied", label: "Replied", tone: "purple" }, { key: "meeting", label: "Meeting", tone: "amber" }, { key: "with_founder", label: "With a founder", tone: "blue" }, { key: "skipped", label: "Skipped", tone: "red" },
+  { key: "replied", label: "Replied", tone: "purple" }, { key: "meeting", label: "Meeting", tone: "amber" }, { key: "skipped", label: "Skipped", tone: "red" },
 ];
+/** Stages older hunts may still have (a One-specific "With a founder" lane): shown on those rows, never offered. */
+export const LEGACY_STAGES: { key: Stage; label: string; tone: string }[] = [{ key: "with_founder", label: "With a founder", tone: "blue" }];
+export const stageLabel = (k: Stage) => [...STAGES, ...LEGACY_STAGES].find((s) => s.key === k)?.label ?? k;
 export interface Crm { hubspot?: { id: string; url: string | null; at: string }; attio?: { id: string; url: string | null; at: string } }
 export interface Person {
   id: string; company_id: string; first_name: string | null; last_name: string | null; title: string | null; seniority: string | null; department: string | null;
@@ -122,7 +129,14 @@ export interface DataInfo {
 export interface PushPlan { companies: number; people: number; already: number; alreadyNames: string[]; newFields: string[]; list: string; mapping: [string, string][] }
 export interface PushResult { platform: "hubspot" | "attio"; companies: { created: number; updated: number }; people: { created: number; updated: number }; listUrl: string | null; listName?: string | null; errors: string[] }
 
-export class ApiError extends Error { constructor(public status: number, message: string, public fields?: Record<string, string>) { super(message); } }
+export class ApiError extends Error { constructor(public status: number, message: string, public fields?: Record<string, string>, public sample = false) { super(message); } }
+/** Fired when the sample refuses an action that would run on your own apps: the Shell offers Continue with One. */
+export const SAMPLE_SIGNIN_EVENT = "scout-sample-signin";
+// A sample refusal already opened the prompt (SAMPLE_SIGNIN_EVENT): a caller that does not catch it
+// (Find more, and others) must not also print an unhandled rejection in the console.
+if (typeof window !== "undefined") {
+  window.addEventListener("unhandledrejection", (e) => { if (e.reason instanceof ApiError && e.reason.sample) e.preventDefault(); });
+}
 
 export async function api<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -132,7 +146,11 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
   });
   const text = await res.text();
   const data = text ? JSON.parse(text) : {};
-  if (!res.ok) throw new ApiError(res.status, data?.error?.message ?? `Request failed (${res.status})`, data?.error?.fields);
+  if (!res.ok) {
+    const sample = data?.error?.sample === true;
+    if (sample) window.dispatchEvent(new Event(SAMPLE_SIGNIN_EVENT));
+    throw new ApiError(res.status, data?.error?.message ?? `Request failed (${res.status})`, data?.error?.fields, sample);
+  }
   return data as T;
 }
 

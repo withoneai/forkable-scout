@@ -72,7 +72,8 @@ export function StoreProvider({ me, children }: { me: Me; children: ReactNode })
 
   const toast = useCallback((m: string) => { setToastMsg(m); setTimeout(() => setToastMsg(null), 3200); }, []);
   const hunt = hunts.find((h) => h.id === huntId) ?? null;
-  const [chatOpen, setChatOpenRaw] = useState(() => { try { return localStorage.getItem("scout-chat") !== "closed" && window.innerWidth > 1100; } catch { return false; } });
+  // Ask starts closed on every screen; ⌘J or the Ask button opens it, and Scout remembers what you chose.
+  const [chatOpen, setChatOpenRaw] = useState(() => { try { return localStorage.getItem("scout-chat") === "open" && window.innerWidth > 1100; } catch { return false; } });
   const setChatOpen = useCallback((v: boolean | ((o: boolean) => boolean)) => setChatOpenRaw((o) => {
     const next = typeof v === "function" ? v(o) : v;
     try { localStorage.setItem("scout-chat", next ? "open" : "closed"); } catch { /* private mode */ }

@@ -191,8 +191,8 @@ export function playbookRoutes(app: App, requireUser: Need) {
 
 /** Every 30 seconds: ask Apollo again about numbers it is still finding (0 credits). Gives up after 2 hours. */
 export async function pollPhones(): Promise<void> {
-  await q("update people set phone_status = 'failed', phone_detail = 'Apollo did not answer within 2 hours.' where phone_status = 'finding' and phone_asked_at < now() - interval '2 hours'");
-  const rows = (await q<{ id: string; user_id: string; phone_request: string | null }>("select id, user_id, phone_request from people where phone_status = 'finding' and phone_request is not null order by phone_asked_at limit 20")).rows;
+  await q("update people set phone_status = 'failed', phone_detail = 'Apollo did not answer within 2 hours.' where phone_status = 'finding' and phone_asked_at < now() - interval '2 hours' and user_id <> 'usr_sample'");
+  const rows = (await q<{ id: string; user_id: string; phone_request: string | null }>("select id, user_id, phone_request from people where phone_status = 'finding' and phone_request is not null and user_id <> 'usr_sample' order by phone_asked_at limit 20")).rows;
   const ctxs = new Map<string, Ctx>();
   for (const p of rows) {
     let ctx = ctxs.get(p.user_id);
@@ -235,7 +235,7 @@ async function unmarkByDomain(uid: string, it: Item) {
 export async function backfillLinkedin(): Promise<number> {
   const rows = (await q<{ id: string; links: string[] }>(`select co.id, p.links from companies co
       join lateral (select links from pages where url ~* ('^https?://(www\\.)?' || replace(co.domain, '.', '\\.') || '(/|$)') order by length(url) limit 3) p on true
-     where co.linkedin is null limit 5000`)).rows;
+     where co.linkedin is null and co.user_id <> 'usr_sample' limit 5000`)).rows;
   const best = new Map<string, string>();
   for (const r of rows) { const l = linkedinFrom(Array.isArray(r.links) ? r.links.map(String) : []); if (l && !best.has(r.id)) best.set(r.id, l); }
   for (const [id, l] of best) await q("update companies set linkedin = $2 where id = $1 and linkedin is null", [id, l]);

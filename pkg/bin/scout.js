@@ -2,6 +2,7 @@
 // scout: Scout on your own computer, its CLI, and the MCP bridge for AI apps.
 //
 //   npx @krishp/scout             start Scout (server + its own Postgres in ~/.scout) and open it
+//   scout demo                    the sample hunt: no sign-in, no keys, a throwaway folder (never ~/.scout)
 //   scout login                   sign the CLI in, in your browser
 //   scout hunts | hunt <id> | companies [words] | company <id> | people [words] | ask "..." | run <hunt>
 //   scout install <claude-code|codex|cursor|claude-desktop>
@@ -11,7 +12,7 @@
 // You sign in with One; your leads stay in ~/.scout and nowhere else.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import { dirname, resolve } from "node:path";
@@ -20,7 +21,10 @@ import readline from "node:readline";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = resolve(here, "..");
-const VERSION = JSON.parse(readFileSync(resolve(pkg, "package.json"), "utf8")).version;
+const PKG_JSON = JSON.parse(readFileSync(resolve(pkg, "package.json"), "utf8"));
+const VERSION = PKG_JSON.version;
+/** The npm name, from package.json (server/src/npm.ts and ui/src/lib/npm.ts hold the same name). */
+const NAME = PKG_JSON.name;
 const HOME = process.env.SCOUT_HOME ?? resolve(os.homedir(), ".scout");
 const PORT = Number(process.env.SCOUT_PORT ?? 52390);
 const BASE = `http://localhost:${PORT}`;
@@ -47,7 +51,7 @@ function writeSecret(file, obj) {
   try { chmodSync(file, 0o600); } catch { /* best effort */ }
 }
 async function apiCall(path, opt = {}, token = readToken()) {
-  if (!(await healthy())) die("Scout isn't running. Start it with: npx @krishp/scout", 4);
+  if (!(await healthy())) die(`Scout isn't running. Start it with: npx ${NAME}`, 4);
   if (!token) die("Not signed in. Run: scout login", 3);
   const r = await fetch(`${BASE}${path}`, { ...opt, headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...(opt.headers ?? {}) } });
   const j = await r.json().catch(() => ({}));
@@ -67,8 +71,6 @@ async function start() {
   if (major < 20) die(`Scout needs Node 20 or newer. You have ${process.version}. Get it at https://nodejs.org`);
   if (await healthy()) { out(`Scout is already running: ${BASE}`); openBrowser(BASE); return; }
   process.env.SCOUT_PORT = String(PORT);
-  process.env.SCOUT_TRANSPORT ??= "hosted";
-  process.env.SCOUT_EDGE_URL ??= "https://scout-edge.scout-edge.workers.dev";
   process.env.SCOUT_ROOT ??= pkg;
   process.env.SCOUT_UI_DIST ??= resolve(pkg, "dist/ui");
   process.env.SCOUT_UI_URL ??= BASE;
@@ -84,8 +86,34 @@ async function start() {
   openBrowser(BASE);
 }
 
+/**
+ * scout demo: the sample hunt, keyless. No sign-in, no One calls, read only. Its own throwaway
+ * folder (removed on exit) and its own ports, so it runs next to your real Scout.
+ */
+async function demo() {
+  const [major] = process.versions.node.split(".").map(Number);
+  if (major < 20) die(`Scout needs Node 20 or newer. You have ${process.version}. Get it at https://nodejs.org`);
+  const port = Number(process.env.SCOUT_DEMO_PORT ?? 52399);
+  const base = `http://localhost:${port}`;
+  const home = mkdtempSync(resolve(os.tmpdir(), "scout-demo-"));
+  if (home === resolve(os.homedir(), ".scout")) die("The demo never uses ~/.scout.");
+  // the server's own shutdown stops its Postgres and then exits; the folder goes after that
+  process.on("exit", () => { try { rmSync(home, { recursive: true, force: true }); } catch { /* best effort */ } });
+  Object.assign(process.env, {
+    SCOUT_DEMO: "1", SCOUT_CONNECT: "off", SCOUT_HOME: home, SCOUT_PORT: String(port),
+    SCOUT_PG_PORT: String(process.env.SCOUT_DEMO_PG_PORT ?? 55499), SCOUT_UI_URL: base,
+    SCOUT_ROOT: pkg, SCOUT_UI_DIST: resolve(pkg, "dist/ui"), SCOUT_BIN: fileURLToPath(import.meta.url),
+  });
+  const up = async () => { try { return (await fetch(`${base}/api/health`)).ok; } catch { return false; } };
+  if (await up()) die(`Something already answers on port ${port}. Stop it, or set SCOUT_DEMO_PORT.`);
+  await import(resolve(pkg, "dist/server.js"));
+  for (let i = 0; i < 120 && !(await up()); i++) await new Promise((r) => setTimeout(r, 250));
+  out(`\n  Scout sample hunt: ${base}\n  Made-up companies, read only, no keys. Ctrl+C to stop (the sample's folder is removed).\n`);
+  openBrowser(`${base}/api/sample/open`);
+}
+
 async function login() {
-  if (!(await healthy())) die("Scout isn't running. Start it with: npx @krishp/scout", 4);
+  if (!(await healthy())) die(`Scout isn't running. Start it with: npx ${NAME}`, 4);
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const state = randomBytes(12).toString("base64url");
@@ -125,7 +153,7 @@ async function mcp() {
     let msg; try { msg = JSON.parse(line); } catch { reply({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }); continue; }
     const id = Array.isArray(msg) ? null : msg.id;
     if (!token) { if (id !== undefined) reply({ jsonrpc: "2.0", id, error: { code: -32001, message: "Scout is not signed in for this app. Open Scout, then Agents and CLI, and press Connect (or run scout login)." } }); continue; }
-    if (!(await healthy())) { if (id !== undefined) reply({ jsonrpc: "2.0", id, error: { code: -32002, message: "Scout isn't running. Start it with: npx @krishp/scout" } }); continue; }
+    if (!(await healthy())) { if (id !== undefined) reply({ jsonrpc: "2.0", id, error: { code: -32002, message: `Scout isn't running. Start it with: npx ${NAME}` } }); continue; }
     try {
       const r = await fetch(`${BASE}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(msg) });
       if (r.status === 202) continue;
@@ -147,6 +175,7 @@ const opt = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== 
 const HELP = `Scout ${VERSION}: find companies that fit, and the people to talk to.
 
   scout                          start Scout and open it in your browser
+  scout demo                     the sample hunt: no sign-in, no keys, nothing saved
   scout login                    sign the CLI in (your browser)
   scout hunts                    your hunts, with what each found
   scout hunt <id> [--all]        one hunt: companies, column values and people
@@ -166,6 +195,7 @@ Add --limit <n> to hunt, companies and people. Exit codes: 0 ok, 1 error, 2 usag
 const limit = flag("--limit") ? Number(flag("--limit")) : undefined;
 switch (cmd) {
   case undefined: case "start": await start(); break;
+  case "demo": await demo(); break;
   case "login": await login(); break;
   case "logout": { const t = readToken(); if (t && (await healthy())) await fetch(`${BASE}/api/cli/logout`, { method: "POST", headers: { authorization: `Bearer ${t}` } }).catch(() => {}); rmSync(TOKEN_FILE, { force: true }); out("Signed out."); break; }
   case "mcp": await mcp(); break;

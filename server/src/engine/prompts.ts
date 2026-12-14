@@ -14,13 +14,13 @@ export interface Draft {
   provider?: ProviderSpec | null; extract?: ExtractSpec[]; pageHints?: string[];
 }
 
-/** For hunts made before columns came from the hunt: the integration-vendor question Scout first shipped with. */
+/**
+ * For hunts with no provider question of their own (made before New hunt wrote one): "Built with",
+ * with no vendor list. The AI names whatever vendor the pages show; a fork can seed `known` here.
+ */
 export const DEFAULT_PROVIDER: ProviderSpec = {
-  label: "Built with", question: "Which vendor powers the integrations their users connect?",
-  known: [
-    { name: "Nango", domains: ["nango.dev"] }, { name: "Composio", domains: ["composio.dev", "composio.ai"] }, { name: "Pipedream", domains: ["pipedream.com", "pipedream.net"] },
-    { name: "Merge", domains: ["merge.dev"] }, { name: "Paragon", domains: ["useparagon.com"] }, { name: "Arcade", domains: ["arcade.dev"] }, { name: "One", domains: ["withone.ai", "picaos.com"] },
-  ],
+  label: "Built with", question: "Which outside vendor powers the main thing their product does, if their pages name one?",
+  known: [],
 };
 
 export const DRAFT_SYSTEM = `You turn one sentence about who someone wants to sell to into a lead search.
@@ -79,7 +79,7 @@ export function judgeUser(c: Candidate, pages: Page[], mustHaves: string[], nice
   const body = pages.length
     ? pages.map((p) => `=== PAGE ${p.url} ===\n${p.markdown.slice(0, 7000)}`).join("\n\n")
     : "(No pages could be read. Use only the directory description.)";
-  const prov = `PROVIDER question: ${provider.question}\nKnown vendors in this category (a starting point, not a limit): ${provider.known.map((k) => k.name).join(", ")}`;
+  const prov = `PROVIDER question: ${provider.question}${provider.known.length ? `\nKnown vendors in this category (a starting point, not a limit): ${provider.known.map((k) => k.name).join(", ")}` : ""}`;
   const extra = columns.length ? `Column questions:\n${questionLines(columns)}` : "Column questions: none (answer \"extract\": [])";
   return `${facts}\n\nRules to check, in this order:\n${rules.map((r, i) => `${i + 1}. ${r}`).join("\n")}\n\n${prov}\n\n${extra}\n\n${body}`;
 }
