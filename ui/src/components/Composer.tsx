@@ -124,7 +124,6 @@ export function Composer({ personIds, onClose }: { personIds: string[]; onClose:
   const left = slots.filter((s) => !s.sent).length;
   const nextUnsent = slots.findIndex((s, j) => j !== at && !s.sent);
   const sameCo = slot ? slots.filter((s) => s.person.company_id === slot.person.company_id && s.person.id !== slot.person.id).map((s) => fullName(s.person).split(" ")[0]) : [];
-  const evidence = (d?.evidence ?? []).filter((e, i, all) => all.findIndex((x) => x.text === e.text) === i);
   return (
     <div className="overlay" onMouseDown={onClose}>
       <div className="composer" role="dialog" onMouseDown={(e) => e.stopPropagation()}>
@@ -150,12 +149,9 @@ export function Composer({ personIds, onClose }: { personIds: string[]; onClose:
                 : !d ? <div className="draft-sk"><span className="status muted"><Spinner size={12} />{me?.ai?.name ?? "Your AI"} is writing from what Scout found on their site…</span>{[92, 100, 84, 96, 60].map((w, i) => <span key={i} className="sk" style={{ width: `${w}%` }} />)}</div>
                 : <textarea className="composer-text" value={d.body} onChange={(e) => edit({ body: e.target.value })} />}
             </div>
-            {d && (
+            {d && pitches.length > 1 && (
               <div className="evidence">
-                <span className="faint" style={{ fontSize: 12 }}>Written from</span>
-                {pitch && <span className="ev-chip accent" title={pitch.one_line}>Pitch: {pitch.name}{hunt?.angle ? ` · Angle: ${hunt.name}` : ""}</span>}
-                {evidence.map((e, i) => <a key={`${at}-${i}-${e.text}`} className="ev-chip" href={e.url ?? undefined} target="_blank" rel="noreferrer" title={e.kind}>“{e.text.length > 60 ? `${e.text.slice(0, 58)}…` : e.text}”{e.url && <span className="faint">{e.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 28)}</span>}</a>)}
-                {pitches.length > 1 && <select className="ev-select" value={pitch?.id} onChange={(e) => load(at, true, e.target.value)}>{pitches.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
+                <select className="ev-select" value={pitch?.id} onChange={(e) => load(at, true, e.target.value)} aria-label="Pitch">{pitches.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
               </div>
             )}
             {sameCo.length > 0 && !slot.sent && <div className="composer-warn">{sameCo.join(" and ")} {sameCo.length === 1 ? "also works" : "also work"} at {slot.person.company_name}. Each draft is written to read differently, but they may compare notes: you might email just one.</div>}
