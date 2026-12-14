@@ -606,8 +606,13 @@ app.post("/api/cli/logout", async (c) => {
 
 app.post("/mcp", async (c) => {
   const uid = await userForToken(c.get("bearer"));
-  if (!uid) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Sign in to Scout first: run pnpm scout login, or add Scout from its Agents and CLI screen." } }, 401);
   const body = (await c.req.json().catch(() => null)) as Parameters<typeof handleMcp>[1] | Parameters<typeof handleMcp>[1][] | null;
+  if (!uid) {
+    // Answer with the request's own id, so the app shows this at once instead of waiting until it times out.
+    const id = body && !Array.isArray(body) && typeof body === "object" ? (body as { id?: string | number }).id : undefined;
+    if (id === undefined) return c.body(null, 202);
+    return c.json({ jsonrpc: "2.0", id, error: { code: -32001, message: "This app is not signed in to this Scout. Open Scout, then Agents and CLI, and press Connect (or run pnpm scout login)." } }, 401);
+  }
   if (!body || typeof body !== "object") return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
   const who = await tokenName(c.get("bearer"));
   if (Array.isArray(body)) return c.json((await Promise.all(body.map((m) => handleMcp(uid, m, who)))).filter(Boolean));

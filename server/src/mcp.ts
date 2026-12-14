@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { dirname, resolve } from "node:path";
-import { HOME, ROOT, VERSION } from "./config.js";
+import { DEFAULT_PORT, HOME, PORT, ROOT, VERSION } from "./config.js";
 import { one, q } from "./db.js";
 import { chatTurn } from "./chat.js";
 import { startRun, stageOf, type HuntRow } from "./engine/run.js";
@@ -314,7 +314,9 @@ export function agentStatus() {
   return AGENTS.map((a) => {
     const signedIn = existsSync(agentFile(a));
     let installed = false; let available = true;
-    if (a === "claude-code") { const b = which("claude"); available = !!b; if (b) installed = spawnSync(b, ["mcp", "get", "scout"], { encoding: "utf8", timeout: 8000 }).status === 0; }
+    // Claude Code: its own config file. `claude mcp get` also starts the server to check it, which can take
+    // longer than a status check should wait.
+    if (a === "claude-code") { available = !!which("claude"); try { installed = !!(JSON.parse(readFileSync(resolve(os.homedir(), ".claude.json"), "utf8")) as { mcpServers?: Record<string, unknown> }).mcpServers?.scout; } catch { installed = false; } }
     else if (a === "codex") { const b = which("codex"); available = !!b; if (b) installed = spawnSync(b, ["mcp", "get", "scout"], { encoding: "utf8", timeout: 8000 }).status === 0; }
     else { const f = CONFIG[a]!; available = existsSync(dirname(f)); try { installed = !!(JSON.parse(readFileSync(f, "utf8")) as { mcpServers?: Record<string, unknown> }).mcpServers?.scout; } catch { installed = false; } }
     return { id: a, name: NAMES[a], available, installed: installed && signedIn };
@@ -327,15 +329,22 @@ export async function installAgent(userId: string, a: Agent): Promise<{ ok: bool
   writeFileSync(agentFile(a), JSON.stringify({ token }), { mode: 0o600 });
   try { chmodSync(agentFile(a), 0o600); } catch { /* best effort */ }
   const { command, args } = bridge(a);
+  // A Scout on its own folder or port (SCOUT_HOME, SCOUT_PORT): the app starts the bridge without this
+  // server's environment, so its config carries them, or the bridge would read ~/.scout's sign-in.
+  const env: Record<string, string> = {
+    ...(process.env.SCOUT_HOME ? { SCOUT_HOME: HOME } : {}),
+    ...(PORT !== DEFAULT_PORT ? { SCOUT_PORT: String(PORT) } : {}),
+  };
+  const envArgs = Object.entries(env).flatMap(([k, v]) => [a === "codex" ? "--env" : "-e", `${k}=${v}`]);
   if (a === "claude-code" || a === "codex") {
     const b = which(a === "claude-code" ? "claude" : "codex");
     if (!b) return { ok: false, message: `${NAMES[a]} is not installed on this computer.` };
     spawnSync(b, ["mcp", "remove", "scout", ...(a === "claude-code" ? ["--scope", "user"] : [])], { encoding: "utf8", timeout: 15000 });
-    const add = a === "claude-code" ? ["mcp", "add", "--scope", "user", "scout", "--", command, ...args] : ["mcp", "add", "scout", "--", command, ...args];
+    const add = a === "claude-code" ? ["mcp", "add", "--scope", "user", "scout", ...envArgs, "--", command, ...args] : ["mcp", "add", "scout", ...envArgs, "--", command, ...args];
     const r = spawnSync(b, add, { encoding: "utf8", timeout: 20000 });
     if (r.status !== 0) return { ok: false, message: (r.stderr || r.stdout || "It did not accept the server.").trim().slice(0, 300) };
     return { ok: true, message: `Added to ${NAMES[a]}. Open a new session and ask "who are the best fits in my latest hunt?".` };
   }
-  jsonEdit(CONFIG[a]!, (j) => { const s = (j.mcpServers ?? {}) as Record<string, unknown>; s.scout = { command, args }; j.mcpServers = s; });
+  jsonEdit(CONFIG[a]!, (j) => { const s = (j.mcpServers ?? {}) as Record<string, unknown>; s.scout = { command, args, ...(Object.keys(env).length ? { env } : {}) }; j.mcpServers = s; });
   return { ok: true, message: `Added to ${NAMES[a]}. Restart it to see Scout's tools.` };
 }
