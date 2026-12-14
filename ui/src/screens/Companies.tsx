@@ -34,7 +34,7 @@ function sortValue(c: Company, col: Column): number | string | null {
 const hasValue = (c: Company, col: Column) => sortValue(c, col) != null;
 
 export function Companies() {
-  const { hunt, huntId, companies, people, run, refresh, toast, loaded, chatFilter, setChatFilter, sort, setSort, openId: open, setOpenId: setOpen, setView, columnDraft, setColumnDraft, chatOpen, setChatOpen, cutoff, setCompose } = useStore();
+  const { hunt, huntId, companies, people, run, peopleRun, refresh, toast, loaded, chatFilter, setChatFilter, sort, setSort, openId: open, setOpenId: setOpen, setView, columnDraft, setColumnDraft, chatOpen, setChatOpen, cutoff, setCompose } = useStore();
   const [dialog, setDialog] = useState<{ kind: "edit"; focus: "name" | "rules" } | { kind: "add" } | { kind: "push"; platform: "hubspot" | "attio" } | { kind: "competitor" } | { kind: "teach" } | null>(null);
   // The fit cut-off from your Playbook: passed and unclear rows under it are hidden.
   const [fitMin, setFitMinRaw] = useState<number | null>(null);
@@ -56,6 +56,8 @@ export function Companies() {
   const [hideNext, setHideNext] = useState(false);
   const plusRef = useRef<HTMLDivElement>(null);
   const running = run?.status === "running";
+  // Find people runs on its own, beside a hunt; only one at a time, so the same company is not looked up twice.
+  const findingPeople = !!peopleRun;
   useEffect(() => { setLocalOrder(null); }, [huntId, (hunt?.col_order ?? []).join(",")]);
   const allCols = tableColumns(hunt && localOrder ? { ...hunt, col_order: localOrder } : hunt);
   const hidden = new Set(hunt?.hidden_cols ?? []);
@@ -183,8 +185,9 @@ export function Companies() {
   const dismissCut = async () => { if (!cutoff) return; await api(`/runs/${cutoff.runId}/dismiss`, { method: "POST" }); await refresh(); };
   const pickedRows = companies.filter((c) => picked.has(c.id));
   const pickedPeople = people.filter((p) => picked.has(p.company_id) && p.email && p.check_status !== "invalid");
-  const findPeople = async () => {
-    const ids = [...picked];
+  // Picked rows that can still get people: judged, and not looked up yet.
+  const pickedNeed = pickedRows.filter((c) => (c.status === "passed" || c.status === "unclear") && c.people_status === "none");
+  const findPeople = async (ids: string[] = []) => {
     await api(`/hunts/${huntId}/people`, { method: "POST", json: ids.length ? { companyIds: ids } : {} });
     toast(ids.length ? `Finding people at ${ids.length} ${ids.length === 1 ? "company" : "companies"}` : `Finding people at ${needPeople} companies`);
     setPicked(new Set()); await refresh();
@@ -208,8 +211,8 @@ export function Companies() {
         <div className="topbar-title"><IconBuildingSkyscraper size={16} /><span>Companies</span>{hunt && <><span className="crumb-sep">/</span><span className="muted ellipsis" style={{ fontWeight: 400 }}>{hunt.name}</span></>}</div>
         <span className="spacer" />
         <LastRun run={run} />
-        {!running && <button className="btn" onClick={(e) => setPop({ kind: "find", anchor: e.currentTarget.getBoundingClientRect() })}><IconPlayerPlay size={14} />Find more</button>}
-        {!running && (needPeople > 0 || picked.size > 0) && <button className="btn primary" onClick={findPeople}><IconUsers size={14} />Find people{picked.size ? ` at ${picked.size}` : ""}</button>}
+        {!running && !findingPeople && <button className="btn" onClick={(e) => setPop({ kind: "find", anchor: e.currentTarget.getBoundingClientRect() })}><IconPlayerPlay size={14} />Find more</button>}
+        {!findingPeople && (picked.size ? pickedNeed.length > 0 : needPeople > 0) && <button className="btn primary" onClick={() => findPeople(pickedNeed.map((c) => c.id))}><IconUsers size={14} />Find people{picked.size ? ` at ${pickedNeed.length}` : ""}</button>}
         <button className={`btn ${chatOpen ? "pressed" : ""}`} onClick={() => setChatOpen((o) => !o)} title="Ask about these leads (⌘J)"><IconMessageCircle size={14} />Ask<span className="kbd hide-sm">⌘J</span></button>
         <button className="btn" style={{ padding: "0 5px" }} title="Add a company, rename, edit, duplicate, export, delete" onClick={(e) => setPop({ kind: "more", anchor: e.currentTarget.getBoundingClientRect() })}><IconDots size={15} /></button>
       </div>
@@ -269,7 +272,7 @@ export function Companies() {
           <span style={{ fontWeight: 600, color: "var(--accent-text)" }}>{picked.size} {picked.size === 1 ? "company" : "companies"} selected</span>
           <span className="faint ellipsis hide-sm">{pickedPeople.length ? `· ${pickedPeople.length} ${pickedPeople.length === 1 ? "person" : "people"} with checked emails` : "· no people found yet"}</span>
           <span className="spacer" />
-          {!running && pickedRows.some((c) => c.people_status === "none") && <button className="btn" onClick={findPeople}><IconUsers size={13} />Find people</button>}
+          {pickedNeed.length > 0 && <button className="btn" disabled={findingPeople} title={findingPeople ? "Scout is already finding people. Pick these again when it's done." : undefined} onClick={() => findPeople(pickedNeed.map((c) => c.id))}><IconUsers size={13} />Find people{pickedNeed.length < picked.size ? ` at ${pickedNeed.length}` : ""}</button>}
           <button className="btn" disabled={!pickedPeople.length} onClick={() => setCompose({ personIds: pickedPeople.map((p) => p.id) })}><IconMail size={13} />Email {pickedPeople.length || ""} {pickedPeople.length === 1 ? "person" : "people"}</button>
           <button className="btn primary" onClick={(e) => setPop({ kind: "push", anchor: e.currentTarget.getBoundingClientRect() })}><IconCloudUpload size={13} />Push to CRM</button>
           {pickedRows.some((c) => !c.competitor) && <button className="btn" onClick={() => setDialog({ kind: "competitor" })} title="Leave them out of every hunt"><IconBan size={13} />Mark as competitor</button>}
@@ -290,6 +293,7 @@ export function Companies() {
         </div>
       )}
       {running && run && <RunStrip run={run} onStop={refresh} />}
+      {peopleRun && peopleRun.id !== run?.id && <RunStrip run={peopleRun} onStop={refresh} />}
       {finishedFind && run && (
         <div className="runstrip" style={{ background: run.found ? "var(--accent-soft)" : "var(--bg-secondary)", color: "var(--font-primary)" }}>
           <span className="ellipsis">{run.found
@@ -309,13 +313,13 @@ export function Companies() {
           {run.kind !== "fill" && <button className="btn" onClick={startRun}><IconPlayerPlay size={13} />Try again</button>}
         </div>
       )}
-      {!running && needPeople > 0 && !hideNext && tab === "passed" && !chatFilter && (
+      {!findingPeople && needPeople > 0 && !hideNext && tab === "passed" && !chatFilter && (
         <div className="runstrip" style={{ background: "var(--accent-soft)", color: "var(--accent-text)" }}>
           <IconUsers size={15} />
           <span><b style={{ fontWeight: 600 }}>{somePeople ? `${needPeople} passed ${needPeople === 1 ? "company has" : "companies have"} no people yet.` : `${needPeople} ${needPeople === 1 ? "company" : "companies"} passed.`}</b> Next, find the right person to reach at each, with work emails checked.</span>
           <span className="spacer" />
           <span className="faint hide-sm" style={{ fontSize: 12 }}>Uses your Apollo or Hunter credits</span>
-          <button className="btn primary" onClick={findPeople}>Find people<IconArrowRight size={13} /></button>
+          <button className="btn primary" onClick={() => findPeople()}>Find people<IconArrowRight size={13} /></button>
           <button className="icon-btn" onClick={() => setHideNext(true)} title="Hide"><IconX size={14} /></button>
         </div>
       )}

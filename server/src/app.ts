@@ -495,8 +495,15 @@ app.get("/api/hunts/:id/column-ideas", async (c) => {
 app.get("/api/runs/latest", async (c) => {
   const uid = await requireUser(c);
   const hunt = c.req.query("hunt");
-  const run = await one(`select * from runs where user_id = $1 ${hunt ? "and hunt_id = $2" : ""} order by started_at desc limit 1`, hunt ? [uid, hunt] : [uid]);
-  return c.json({ run });
+  const latest = await one(`select * from runs where user_id = $1 ${hunt ? "and hunt_id = $2" : ""} order by started_at desc limit 1`, hunt ? [uid, hunt] : [uid]);
+  if (!hunt) return c.json({ run: latest });
+  // Find people runs beside a hunt: `run` stays the hunt while it works, `people` is the people run in flight.
+  const isPeople = "phase in ('people','check')";
+  const [main, people] = await Promise.all([
+    one(`select * from runs where user_id = $1 and hunt_id = $2 and status = 'running' and not ${isPeople} order by started_at desc limit 1`, [uid, hunt]),
+    one(`select * from runs where user_id = $1 and hunt_id = $2 and status = 'running' and ${isPeople} order by started_at desc limit 1`, [uid, hunt]),
+  ]);
+  return c.json({ run: main ?? latest, people });
 });
 app.post("/api/runs/:id/stop", async (c) => { await requireUser(c); stopRun(c.req.param("id")); return c.json({ ok: true }); });
 

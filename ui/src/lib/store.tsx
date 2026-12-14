@@ -9,6 +9,8 @@ export type SortKey = "fit" | "raised" | "newest" | "name" | `col:${string}`;
 interface Store {
   me: Me | null; hunts: Hunt[]; hunt: Hunt | null; huntId: string | null; setHuntId: (id: string) => void;
   companies: Company[]; people: Person[]; run: Run | null; loaded: boolean; refresh: () => Promise<void>;
+  /** A Find people run in flight. It can run beside a hunt run, which then stays `run`. */
+  peopleRun: Run | null;
   toast: (msg: string) => void;
   chatOpen: boolean; setChatOpen: (v: boolean | ((o: boolean) => boolean)) => void;
   view: TableView | null; setView: (v: TableView | null) => void;
@@ -37,6 +39,7 @@ export function StoreProvider({ me, children }: { me: Me; children: ReactNode })
   const [companies, setCompanies] = useState<Company[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [run, setRun] = useState<Run | null>(null);
+  const [peopleRun, setPeopleRun] = useState<Run | null>(null);
   const [cutoff, setCutoff] = useState<CutOff | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -53,17 +56,17 @@ export function StoreProvider({ me, children }: { me: Me; children: ReactNode })
     const id = params.get("hunt") ?? (hs.some((h) => h.id === stored) ? stored : hs[0]?.id ?? null);
     if (id) {
       const [c, p, r, k] = await Promise.all([
-        api<{ companies: Company[] }>(`/companies?hunt=${id}`), api<{ people: Person[] }>(`/people?hunt=${id}`), api<{ run: Run | null }>(`/runs/latest?hunt=${id}`),
+        api<{ companies: Company[] }>(`/companies?hunt=${id}`), api<{ people: Person[] }>(`/people?hunt=${id}`), api<{ run: Run | null; people?: Run | null }>(`/runs/latest?hunt=${id}`),
         api<{ cutoff: CutOff | null }>(`/runs/cutoff?hunt=${id}`).catch(() => ({ cutoff: null })),
       ]);
-      setCompanies(c.companies); setPeople(p.people); setRun(r.run); setCutoff(r.run?.status === "running" ? null : k.cutoff);
-    } else { setCompanies([]); setPeople([]); setRun(null); setCutoff(null); }
+      setCompanies(c.companies); setPeople(p.people); setRun(r.run); setPeopleRun(r.people ?? null); setCutoff(r.run?.status === "running" ? null : k.cutoff);
+    } else { setCompanies([]); setPeople([]); setRun(null); setPeopleRun(null); setCutoff(null); }
     setLoaded(true);
   }, [params, stored]);
 
   useEffect(() => { void refresh(); }, [refresh]);
   const runningRef = useRef(false);
-  runningRef.current = run?.status === "running";
+  runningRef.current = run?.status === "running" || !!peopleRun;
   useEffect(() => {
     const t = setInterval(() => { if (runningRef.current) void refresh(); }, 1500);
     const slow = setInterval(() => { if (!runningRef.current) void refresh(); }, 20000);
@@ -99,8 +102,8 @@ export function StoreProvider({ me, children }: { me: Me; children: ReactNode })
   const [threadId, setThreadId] = useState<string | null>(null);
   const [palette, setPalette] = useState(false);
   useEffect(() => { setChatFilter(null); setOpenId(null); }, [huntId]);
-  const value = useMemo(() => ({ me, hunts, hunt, huntId, setHuntId, companies, people, run, loaded, refresh, toast, chatOpen, setChatOpen, view, setView, chatFilter, setChatFilter, sort, setSort, openId, setOpenId, columnDraft, setColumnDraft,
+  const value = useMemo(() => ({ me, hunts, hunt, huntId, setHuntId, companies, people, run, peopleRun, loaded, refresh, toast, chatOpen, setChatOpen, view, setView, chatFilter, setChatFilter, sort, setSort, openId, setOpenId, columnDraft, setColumnDraft,
     chatPick, openChat, recentChats, bumpChats, cutoff, version, compose, setCompose, threadId, setThreadId, palette, setPalette }),
-    [me, hunts, hunt, huntId, setHuntId, companies, people, run, loaded, refresh, toast, chatOpen, setChatOpen, view, chatFilter, sort, openId, columnDraft, chatPick, openChat, recentChats, bumpChats, cutoff, version, compose, threadId, palette]);
+    [me, hunts, hunt, huntId, setHuntId, companies, people, run, peopleRun, loaded, refresh, toast, chatOpen, setChatOpen, view, chatFilter, sort, openId, columnDraft, chatPick, openChat, recentChats, bumpChats, cutoff, version, compose, threadId, palette]);
   return <Ctx.Provider value={value}>{children}{toastMsg && <div className="toast">{toastMsg}</div>}</Ctx.Provider>;
 }

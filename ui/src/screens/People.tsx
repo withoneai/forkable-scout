@@ -29,7 +29,7 @@ export function CrmCell({ crm }: { crm: Person["crm"] }) {
 }
 
 export function People() {
-  const { me, people, run, refresh, toast, hunt, setCompose, setThreadId } = useStore();
+  const { me, people, run, peopleRun, refresh, toast, hunt, setCompose, setThreadId } = useStore();
   const sample = !!me?.sample?.active;
   const [tab, setTab] = useState<Tab>("all");
   const [open, setOpen] = useState<string | null>(null);
@@ -42,7 +42,7 @@ export function People() {
   const careful = people.filter((p) => p.check_status === "may_bounce" || p.check_status === "invalid" || p.check_status === "unknown");
   const replied = people.filter((p) => p.thread_status === "replied");
   const rows = tab === "ready" ? ready : tab === "careful" ? careful : tab === "replied" ? replied : people;
-  const running = run?.status === "running" && (run.phase === "people" || run.phase === "check");
+  const running = !!peopleRun;
   const copy = async (text: string, msg: string) => { try { await navigator.clipboard.writeText(text); toast(msg); } catch { toast("Could not copy"); } };
   const sel = people.filter((p) => picked.has(p.id));
   const toggle = (id: string) => setPicked((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -84,7 +84,7 @@ export function People() {
           <button className="icon-btn" onClick={() => setPicked(new Set())} title="Clear"><IconX size={14} /></button>
         </div>
       )}
-      {running && run && <RunStrip run={run} onStop={refresh} />}
+      {peopleRun && <RunStrip run={peopleRun} onStop={refresh} />}
       {people.length > 0 && <SampleNote me={me} then="to find them for your own hunt.">Emails, checks and phones are left empty on purpose, and nothing has been sent.</SampleNote>}
       <div className="table-wrap">
         {rows.length === 0 ? (
