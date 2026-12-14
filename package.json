@@ -9,7 +9,7 @@
     "dev": "concurrently -n server,ui -c yellow,magenta --kill-others-on-fail 'pnpm --filter @scout/server dev' 'wait-on -t 90000 http-get://127.0.0.1:52390/api/health && pnpm --filter @scout/ui dev'",
     "dev:server": "pnpm --filter @scout/server dev",
     "dev:ui": "pnpm --filter @scout/ui dev",
-    "start": "node scripts/demo.mjs",
+    "start": "node scripts/start.mjs",
     "scout": "node cli/bin/scout.mjs",
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm --filter @scout/ui build",

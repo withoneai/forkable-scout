@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // scout: Scout's CLI and the MCP bridge for AI apps. It runs from your copy of the repo:
 //
-//   pnpm scout                    start Scout (same as pnpm dev) and open it
-//   pnpm scout demo               the sample hunt in the terminal (same as pnpm start): no sign-in, no keys, exits 0
+//   pnpm scout                    start Scout (same as pnpm start) and open it
+//   pnpm scout demo               check this copy works on the sample (pnpm start --check): one line, exits 0
 //   pnpm scout login              sign the CLI in, in your browser
 //   pnpm scout hunts | hunt <id> | companies [words] | company <id> | people [words] | ask "..." | run <hunt>
 //   pnpm scout install <claude-code|codex|cursor|claude-desktop>
@@ -27,7 +27,7 @@ const PORT = Number(process.env.SCOUT_PORT ?? 52390);
 const BASE = `http://localhost:${PORT}`;
 const TOKEN_FILE = resolve(HOME, "cli-token.json");
 const AGENTS = ["claude-code", "codex", "cursor", "claude-desktop"];
-const NOT_RUNNING = `Scout isn't running. Start it in your Scout folder (${root}) with: pnpm dev`;
+const NOT_RUNNING = `Scout isn't running. Start it in your Scout folder (${root}) with: pnpm start`;
 
 const [cmd, ...rest] = process.argv.slice(2);
 const VALUE_FLAGS = new Set(["--hunt", "--status", "--agent", "--limit"]);
@@ -64,13 +64,13 @@ const openBrowser = (url) => {
   try { spawn(c, a, { stdio: "ignore", detached: true }).unref(); } catch { /* print the link instead */ }
 };
 
-/** pnpm scout (or start): the same as pnpm dev in this repo. */
+/** pnpm scout (or start): the same as pnpm start in this repo. */
 async function start() {
   if (await healthy()) { out(`Scout is already running: ${BASE}`); return; }
-  run("pnpm", ["dev"]);
+  run("pnpm", ["start"]);
 }
 
-/** pnpm scout demo: the same as pnpm start (scripts/demo.mjs): the sample hunt in the terminal, on its own folder and ports, exits 0. */
+/** pnpm scout demo: the same as pnpm start --check (scripts/demo.mjs): the sample loads on its own folder and ports, one line, exits 0. */
 function demo() {
   run(process.execPath, [resolve(root, "scripts/demo.mjs"), ...rest]);
 }
@@ -146,8 +146,8 @@ const opt = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== 
 const HELP = `Scout ${VERSION}: find companies that fit, and the people to talk to.
 Run it from your Scout folder with pnpm scout <command>.
 
-  pnpm scout                          start Scout (same as pnpm dev)
-  pnpm scout demo                     the sample hunt in the terminal (same as pnpm start), exits 0
+  pnpm scout                          start Scout (same as pnpm start)
+  pnpm scout demo                     check this copy works on the sample, one line, exits 0
   pnpm scout login                    sign the CLI in (your browser)
   pnpm scout hunts                    your hunts, with what each found
   pnpm scout hunt <id> [--all]        one hunt: companies, column values and people

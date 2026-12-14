@@ -22,7 +22,7 @@ what it gets.
 | AI apps you connect over MCP (Claude Code, Codex, Cursor, Claude Desktop) | The hunts, companies and people each call returns | Only when that app calls Scout | Agents and CLI: sign the app out |
 | Your browser | App logos from assets.withone.ai, and company icons from Google's favicon service (the company's domain) | When a screen shows them | None today |
 
-The sample hunt (`pnpm start` in the terminal, or "See a sample hunt first" in the app) sends nothing out. Its companies
+The sample hunt ("See a sample hunt first" in the app, or `pnpm start --check`) sends nothing out. Its companies
 are real, as Scout read their public sites on 9 December 2026. Its 21 people (added 14 December
 2026) are named, with their titles, on their company's site or in its launch or press coverage.
 It holds no personal contact data: no emails, phones or personal LinkedIn links, and no invented

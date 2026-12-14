@@ -1,11 +1,10 @@
-// pnpm start: Scout's sample hunt in the terminal, keyless. No sign-in, no One calls, no browser.
-// It starts Scout on its own throwaway folder and Postgres (never ~/.scout) and its own ports, so it
-// can run next to your real Scout, loads the sample hunt, prints a short summary and exits 0.
-// SCOUT_DEMO_HOME keeps one folder to reuse. `npm create forkable` runs the same thing with
-// FORKABLE_CREATE=1 (`pnpm start --check` too), so a fresh fork proves itself.
-// The app in the browser is always `pnpm dev`: Continue with One, or See a sample hunt first.
-import { execSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+// The check that a copy of Scout works, keyless: `pnpm start --check`, `pnpm scout demo`, and what
+// `npm create forkable` runs (FORKABLE_CREATE=1). It starts Scout's server on its own throwaway
+// folder and Postgres (never ~/.scout) and its own ports, so it can run next to your real Scout,
+// loads the sample hunt, prints one line and exits 0. SCOUT_DEMO_HOME keeps one folder to reuse.
+// Plain `pnpm start` opens Scout itself (scripts/start.mjs).
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import { join, resolve } from "node:path";
 
@@ -15,14 +14,6 @@ const pgPort = Number(process.env.SCOUT_DEMO_PG_PORT ?? 55499);
 const keep = process.env.SCOUT_DEMO_HOME;
 const home = keep ? resolve(keep) : mkdtempSync(join(os.tmpdir(), "scout-demo-"));
 if (home === resolve(os.homedir(), ".scout")) { console.error("The demo never uses ~/.scout. Pick another SCOUT_DEMO_HOME."); process.exit(2); }
-
-// The UI, built when it is missing or older than its source (the server serves it next to the API).
-const newest = (dir) => readdirSync(dir, { withFileTypes: true }).reduce((m, d) => Math.max(m, d.isDirectory() ? newest(join(dir, d.name)) : statSync(join(dir, d.name)).mtimeMs), 0);
-const dist = resolve(root, "ui/dist/index.html");
-if (!existsSync(dist) || statSync(dist).mtimeMs < newest(resolve(root, "ui/src"))) {
-  console.log("Building the app once…");
-  execSync("pnpm --filter @scout/ui build", { cwd: root, stdio: "inherit" });
-}
 
 const base = `http://localhost:${port}`;
 const server = spawn(process.execPath, [resolve(root, "server/node_modules/tsx/dist/cli.mjs"), "src/index.ts"], {
@@ -52,15 +43,6 @@ if (!ok) {
   process.exitCode = 1;
 } else {
   const f = JSON.parse(readFileSync(resolve(root, "fixtures/sample-hunt.json"), "utf8"));
-  const by = (st) => f.companies.filter((c) => c.status === st).length;
-  const top = f.companies.filter((c) => c.status === "passed").sort((a, b) => (b.fit ?? 0) - (a.fit ?? 0)).slice(0, 5);
-  const out = [`\nScout sample hunt: ${f.hunt.name}, researched ${f.researched}`, `${by("passed")} passed · ${by("unclear")} unclear · ${by("left_out")} left out, each rule with a quote from the company's own site\n`];
-  for (const c of top) {
-    const q = (c.rules ?? []).find((r) => r.verdict === "pass" && r.quote);
-    out.push(`  ${String(c.fit ?? "").padStart(3)}  ${c.name}  ${c.sells ?? ""}`);
-    if (q) out.push(`       "${q.quote}"  ${q.url}`);
-  }
-  out.push("\nOpen Scout: pnpm dev, then http://localhost:5690. Continue with One, or see this sample in the app.\n");
-  console.log(out.join("\n"));
+  console.log(`✓ Scout works: the sample hunt loaded (${f.companies.length} companies).`);
 }
 stop();

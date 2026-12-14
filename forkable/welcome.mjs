@@ -79,11 +79,10 @@ const beside = [
 const cd = dir ? `cd ${dir} && ` : "";
 const steps = [
   ["Open Scout", [
-    lime(`${cd}${pm} dev`),
-    `Open ${bold(ui)}, then press ${bold("Continue with One")},`,
+    lime(`${cd}${pm} start`),
+    `It opens ${bold(ui)}. Press ${bold("Continue with One")},`,
     `or ${bold("See a sample hunt first")} to look around with no keys.`,
     dim("Sign-in works right away on the Scout app run by the One team."),
-    dim(`The sample in the terminal instead: ${pm} start (nothing is sent).`),
   ]],
   ["Your own Connect app (optional)", [
     `${lime(`${pm} connect`)}, then paste its two secrets at ${bold(`${ui}/setup/connect`)}.`,

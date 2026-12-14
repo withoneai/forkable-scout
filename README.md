@@ -47,10 +47,10 @@ Starting from this repo instead (Use this template, or a clone):
 
 ```
 pnpm install
-pnpm dev
+pnpm start
 ```
 
-Then open http://localhost:5690 and press **Continue with One**, or **See a sample hunt first**.
+Scout opens at http://localhost:5690. Press **Continue with One**, or **See a sample hunt first**.
 
 <p align="center">
   <picture>
@@ -66,10 +66,10 @@ No account and no keys. Postgres comes with it.
 ```sh
 npm create forkable@latest scout   # or clone this repo
 cd scout && pnpm install
-pnpm dev                           # then open http://localhost:5690
+pnpm start                         # opens http://localhost:5690
 ```
 
-Click **See a sample hunt first**. You get the whole app on a finished hunt of real companies, researched on 9 December 2026: 25 AI assistants that people text, judged against three rules, every pass with the quote and the page it came from, and a Playbook. Its 21 people are founders and product leads named, with their titles, on their company's site or in its launch or press coverage. It holds no personal contact data: no emails or phones, and no invented people, drafts or replies. Nothing is sent out. Prefer the terminal? `pnpm start` loads the same sample in a throwaway home, prints the top companies with their quotes, and exits 0.
+Click **See a sample hunt first**. You get the whole app on a finished hunt of real companies, researched on 9 December 2026: 25 AI assistants that people text, judged against three rules, every pass with the quote and the page it came from, and a Playbook. Its 21 people are founders and product leads named, with their titles, on their company's site or in its launch or press coverage. It holds no personal contact data: no emails or phones, and no invented people, drafts or replies. Nothing is sent out.
 
 ## What it does
 
@@ -212,16 +212,14 @@ Then fill in `{{FOR}}` and `{{IN}}` in `local/profile.md`.
 The sample sends nothing out: no sign-in, no keys, read only.
 
 ```sh
-pnpm start   # loads the sample hunt, prints the top companies with their quotes, exits 0
-pnpm dev     # the full app at http://localhost:5690, click "See a sample hunt first"
+pnpm start           # opens Scout at http://localhost:5690, click "See a sample hunt first"
+pnpm start --check   # checks this copy works on the sample in a throwaway home, one line, exits 0
 ```
-
-`pnpm start` works in a throwaway home on its own ports, deleted on exit.
 
 ### 3. Sign in and connect your apps
 
 ```sh
-pnpm dev     # server on :52390, the app on http://localhost:5690
+pnpm start   # server on :52390, the app on http://localhost:5690 (pnpm dev shows their logs)
 ```
 
 Open http://localhost:5690 and press **Continue with One**. That is all: sign-in works as soon as you fork, on the Scout Connect app run by the One team. On One's page you connect your Exa, Firecrawl, Apollo, Hunter and ZeroBounce (and Gmail, HubSpot or Attio if you want to send and push), pick what Scout may use, and come back to **Get ready**. Your first hunt is one sentence away.
@@ -252,7 +250,7 @@ Commit your own changes first. The update is a git merge: what only the new vers
 1. **One CLI.** `pnpm connect` checks for the One CLI and, if this project does not have it, asks and installs it into the project. Nothing global.
 2. **Log in.** It logs you in to One in your browser.
 3. **Approve.** It opens the approval page for the app in `one.connect.ts` (the eight apps above, nothing else). Press Approve. The CLI writes the app's ids to `.env`.
-4. **Paste the secrets.** The approval page shows a client secret and a Connect key once. With `pnpm dev` running, paste them at http://localhost:5690/setup/connect. They go into your macOS Keychain (elsewhere, a 0600 file in `~/.scout`) and sign-in switches to your app without a restart. Keep them out of `.env`, git and chat.
+4. **Paste the secrets.** The approval page shows a client secret and a Connect key once. With Scout running, paste them at http://localhost:5690/setup/connect. They go into your macOS Keychain (elsewhere, a 0600 file in `~/.scout`) and sign-in switches to your app without a restart. Keep them out of `.env`, git and chat.
 
 `pnpm connect --no-open` prints the approval link instead of opening it. Run it again whenever `one.connect.ts` changes and it updates the same app.
 
@@ -264,7 +262,7 @@ Once your app's values are complete Scout uses it automatically. `SCOUT_CONNECT=
 
 ```
 Set up Scout for me. Run: npm create forkable@latest scout -- --json --yes
-Then in the scout folder start Scout in the background: pnpm dev
+Then in the scout folder start Scout in the background: SCOUT_NO_OPEN=1 pnpm start
 Wait until curl -sf http://localhost:52390/api/health answers (a few seconds), then tell me to open
 http://localhost:5690 and press Continue with One. When I say I am signed in, add Scout to yourself:
 pnpm scout install <claude-code | codex | cursor | claude-desktop>
@@ -297,8 +295,8 @@ Scout serves MCP at `http://localhost:52390/mcp`. Agents added from the Agents s
 Run it from the Scout folder with `pnpm scout` (`pnpm scout --help` lists everything).
 
 ```
-scout                                     start Scout (same as pnpm dev)
-scout demo                                the sample hunt in the terminal (same as pnpm start), exits 0
+scout                                     start Scout (same as pnpm start)
+scout demo                                check this copy works on the sample, one line, exits 0
 scout login                               sign the CLI in (your browser, Continue with One)
 scout hunts                               your hunts, with what each found
 scout hunt <id> [--all]                   companies, column values and people
