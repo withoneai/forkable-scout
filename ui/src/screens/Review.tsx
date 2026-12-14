@@ -5,6 +5,7 @@ import { useStore } from "../lib/store";
 import { CompanyChip, StageTag } from "../components/bits";
 import { CompanyPanel } from "../components/CompanyPanel";
 import { ColumnForm, Popover, tableColumns, type ColDef } from "../components/Columns";
+import { SampleNote } from "../components/Sample";
 
 // D22, the Pipeline: New → Kept → Contacted → Replied → Meeting, like a CRM. Sending an email moves a
 // company to Contacted, and a reply moves it to Replied, by themselves. Fields picks what each card
@@ -32,7 +33,7 @@ function FieldValue({ c, col }: { c: Company; col: ColDef }) {
 }
 
 export function Pipeline() {
-  const { companies, refresh, hunt, toast } = useStore();
+  const { me, companies, refresh, hunt, toast } = useStore();
   const [open, setOpen] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [pop, setPop] = useState<{ kind: "fields" | "form"; anchor: DOMRect } | null>(null);
@@ -76,6 +77,7 @@ export function Pipeline() {
           <button ref={newBtn} className="view-action" style={{ color: "var(--accent-text)" }} onClick={(e) => openNew(e.currentTarget.getBoundingClientRect())}><IconPlus size={14} />New field</button>
         </div>
       )}
+      <SampleNote me={me} then="to email from your own hunt.">Nothing has been sent from the sample, so Contacted, Replied and Meeting stay empty.</SampleNote>
       <div className="board">
         {LANES.map((l) => {
           const cards = items.filter((c) => c.stage === l.key || (l.key === "kept" && c.stage === "with_founder"));

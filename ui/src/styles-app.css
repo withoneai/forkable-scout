@@ -164,6 +164,9 @@
 .sample-bar .faint { color: var(--font-secondary); }
 .sample-bar .btn { height: 26px; }
 @media (max-width: 720px) { .sample-bar .hide-sm { display: none; } }
+.sample-note { flex-shrink: 0; display: flex; align-items: flex-start; gap: 8px; padding: 9px 16px; border-bottom: 1px solid var(--border-light); background: var(--bg-secondary); color: var(--font-secondary); font-size: 13px; line-height: 1.45; }
+.sample-note.inline { padding: 8px 10px; border: 1px solid var(--border-light); border-radius: var(--r-md); }
+.sample-note .link-btn { font-size: 13px; padding: 0; }
 .start-sample { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; font-weight: 500; color: var(--accent-text); border-radius: 8px; }
 .start-sample:hover { background: var(--bg-hover); }
 /* above any open popover (Find more, a column menu) that asked for it */

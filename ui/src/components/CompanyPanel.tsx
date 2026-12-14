@@ -8,6 +8,7 @@ import { Avatar, CheckStatus, Favicon, fullName, Spinner, StageTag } from "./bit
 import { shortLinkedin } from "./Columns";
 import { CompetitorDialog } from "./Competitors";
 import { PhoneCell } from "./Phone";
+import { SampleNote } from "./Sample";
 
 type Rating = "strong" | "maybe" | "no";
 const RATINGS: { key: Rating; label: string }[] = [{ key: "strong", label: "Strong fit" }, { key: "maybe", label: "Maybe" }, { key: "no", label: "Not a fit" }];
@@ -132,15 +133,16 @@ export function CompanyPanel({ id, onClose }: { id: string; onClose: () => void 
 
             <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 18, borderTop: "1px solid var(--border-light)" }}>
               <div className="section-title"><IconUsers size={16} />People{c.people_status === "finding" && <Spinner />}</div>
-              {data.people.length === 0 && <span className="muted">{c.people_status === "none_found" ? "No one with the right title was found." : c.people_status === "finding" ? "Looking for the people who own this…" : "Not looked up yet. Finding people uses your Apollo or Hunter credits."}</span>}
+              <SampleNote me={me} inline then="to find them for your own hunt.">{data.people.length ? "Emails, checks and phones are left empty on purpose, and nothing has been sent." : "The sample names people at some companies only, with no emails or phones."}</SampleNote>
+              {data.people.length === 0 && !sample && <span className="muted">{c.people_status === "none_found" ? "No one with the right title was found." : c.people_status === "finding" ? "Looking for the people who own this…" : "Not looked up yet. Finding people uses your Apollo or Hunter credits."}</span>}
               {data.people.map((p) => (
                 <div key={p.id} className="card" style={{ padding: "10px 12px", display: "flex", alignItems: "center", gap: 10 }}>
                   <Avatar name={fullName(p)} size={28} />
                   <div style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1, gap: 2 }}>
                     <span style={{ fontWeight: 500 }}>{fullName(p)} <span className="muted" style={{ fontWeight: 400 }}>· {p.title ?? "-"}</span></span>
-                    <span className="status" style={{ minWidth: 0 }}>{!p.email && sample ? <span className="faint" style={{ fontSize: 12 }}>Email not looked up yet</span> : <span className="mono ellipsis" style={{ fontSize: 12, color: "var(--font-secondary)" }}>{p.email ?? "no email"}</span>}{p.email && <button className="icon-btn" title="Copy" onClick={async () => { try { await navigator.clipboard.writeText(p.email!); toast(`Copied ${p.email}`); } catch { /* blocked */ } }}><IconCopy size={12} /></button>}</span>
+                    <span className="status" style={{ minWidth: 0 }}>{!p.email && sample ? <span className="faint" style={{ fontSize: 12 }}>-</span> : <span className="mono ellipsis" style={{ fontSize: 12, color: "var(--font-secondary)" }}>{p.email ?? "no email"}</span>}{p.email && <button className="icon-btn" title="Copy" onClick={async () => { try { await navigator.clipboard.writeText(p.email!); toast(`Copied ${p.email}`); } catch { /* blocked */ } }}><IconCopy size={12} /></button>}</span>
                     {(p.email || !sample) && <span style={{ fontSize: 12 }}><CheckStatus p={p} /></span>}
-                    <span style={{ fontSize: 12 }}><PhoneCell p={p} /></span>
+                    {!sample && <span style={{ fontSize: 12 }}><PhoneCell p={p} /></span>}
                   </div>
                   {p.thread_id ? <button className="btn" onClick={() => setThreadId(p.thread_id!)}><Conversation p={p} /></button>
                     : p.email ? <button className="btn" onClick={() => setCompose({ personIds: [p.id] })}><IconMail size={13} />Email</button> : null}

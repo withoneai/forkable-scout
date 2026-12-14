@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { IconArrowRight, IconFlask } from "@tabler/icons-react";
+import { IconArrowRight } from "@tabler/icons-react";
 import { api, type Me } from "../lib/api";
 import { Spinner } from "../components/bits";
 import { Logo, useTheme } from "../components/Shell";
@@ -14,7 +14,6 @@ export function Start({ me }: { me: Me }) {
   const [params] = useSearchParams();
   const err = params.get("one_connect");
   const ready = me.connect.configured;
-  const demo = !!me.sample?.demo || params.get("demo") === "1";
   const { dark } = useTheme();
   return (
     <div style={{ minHeight: "100vh", display: "grid", gridTemplateColumns: "minmax(380px, 520px) 1fr", background: "var(--bg-primary)" }} className="start">
@@ -25,12 +24,7 @@ export function Start({ me }: { me: Me }) {
           <p className="muted" style={{ margin: 0, fontSize: 15, lineHeight: 1.55 }}>Scout finds companies that fit your rules, quotes the proof from their own site, and hands you the right person to reach, with an email checked twice.</p>
           {params.get("cli") && <div className="tag blue" style={{ height: "auto", padding: "8px 10px", whiteSpace: "normal" }}>The Scout CLI asked to sign in. Continue with One here first, then run pnpm scout login again in your terminal.</div>}
           {err && err !== "success" && <div className="tag red" style={{ height: "auto", padding: "8px 10px", whiteSpace: "normal" }}>Sign in with One did not finish{err === "denied" ? ": you said no on One's page" : ""}. Try again.</div>}
-          {demo ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <SampleLink primary />
-              <div style={{ padding: "10px 12px", borderRadius: 8, background: "var(--bg-tertiary)", color: "var(--font-secondary)", lineHeight: 1.5 }}>This copy of Scout runs the sample only: no sign-in, no keys, nothing sent. To find your own leads, run <span className="mono">pnpm dev</span> in your Scout folder and Continue with One.</div>
-            </div>
-          ) : ready ? (
+          {ready ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {me.signInNote && <span className="muted" style={{ fontSize: 13, lineHeight: 1.5, marginBottom: 4 }}>{me.signInNote}</span>}
               <OneLink className="btn lg ink" href="/api/one/authorize" style={{ justifyContent: "center", height: 44 }}><OneMark size={16} />Continue with One</OneLink>
@@ -57,7 +51,7 @@ export function Start({ me }: { me: Me }) {
             <span className="faint" style={{ fontSize: 12.5, lineHeight: 1.5 }}>Research apps are read only. Gmail, HubSpot and Attio act only when you press Send or Push.</span>
           </div>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}><span className="faint">Free and open source · a Forkable app on One Connect</span>{!demo && <Link to="/setup/connect" className="muted">Use your own Connect app</Link>}</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}><span className="faint">Free and open source · a Forkable app on One Connect</span><Link to="/setup/connect" className="muted">Use your own Connect app</Link></div>
       </div>
       <div className="start-art" style={{ position: "relative", overflow: "hidden", background: "var(--bg-app)", borderLeft: "1px solid var(--border-medium)" }}>
         <div className="horizon" style={{ top: 640 }} />
@@ -70,7 +64,7 @@ export function Start({ me }: { me: Me }) {
 }
 
 /** "See a sample hunt first": the same app on a finished hunt of real companies, read only, no keys and no sign-in. */
-function SampleLink({ primary }: { primary?: boolean }) {
+function SampleLink() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const open = async () => {
@@ -80,8 +74,8 @@ function SampleLink({ primary }: { primary?: boolean }) {
   };
   return (
     <>
-      <button className={primary ? "btn lg ink" : "start-sample"} style={primary ? { justifyContent: "center", height: 44 } : undefined} onClick={() => void open()} disabled={busy}>
-        {busy ? <Spinner size={14} /> : primary ? <IconFlask size={16} /> : null}{primary ? "Open the sample hunt" : "See a sample hunt first"}<IconArrowRight size={14} />
+      <button className="start-sample" onClick={() => void open()} disabled={busy}>
+        {busy ? <Spinner size={14} /> : null}See a sample hunt first<IconArrowRight size={14} />
       </button>
       {err && <span className="tag red" style={{ height: "auto", padding: "6px 10px", whiteSpace: "normal" }}>{err}</span>}
     </>

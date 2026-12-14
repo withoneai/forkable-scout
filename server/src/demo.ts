@@ -10,8 +10,8 @@
 //
 // Two ways in:
 //   - /start → "See a sample hunt first": POST /api/sample/open points this browser at the sample.
-//   - `pnpm start` (scripts/demo.mjs): SCOUT_DEMO=1 on a throwaway SCOUT_HOME, which opens
-//     GET /api/sample/open. Demo mode never signs in and never calls One.
+//   - `pnpm start` (scripts/demo.mjs): SCOUT_DEMO=1 on a throwaway SCOUT_HOME. It loads the sample the
+//     same way, prints a summary in the terminal and stops. Demo mode never signs in and never calls One.
 
 import type { Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
@@ -25,7 +25,7 @@ type App = Hono<any>;
 
 export const SAMPLE_USER = "usr_sample";
 export const SAMPLE_HUNT = "hunt_sample";
-/** `pnpm start`: the sample only, on a throwaway home. */
+/** `pnpm start`: the sample only, on a throwaway home, in the terminal. */
 export const DEMO = process.env.SCOUT_DEMO === "1";
 const SID = "scout_sid";
 
@@ -212,15 +212,15 @@ export function sampleRoutes(app: App) {
     if (path === "/api/sample" || path.startsWith("/api/sample/")) return next();
     const inSample = await isSampleSession(c);
     if (!inSample) {
-      // Demo mode has no sign-in: Continue with One explains how to run Scout for real.
-      if (DEMO && (path === "/api/one/authorize" || path === "/api/one/callback")) return c.redirect("/start?demo=1", 302);
+      // Demo mode has no sign-in.
+      if (DEMO && (path === "/api/one/authorize" || path === "/api/one/callback")) return c.redirect("/start", 302);
       return next();
     }
     const sid = sidOf(c)!;
     // Signing in from the sample starts a fresh person: the sample is never adopted into a real account.
     if (path === "/api/one/authorize" || path === "/api/one/callback") {
       await leave(sid);
-      return DEMO ? c.redirect("/start?demo=1", 302) : next();
+      return DEMO ? c.redirect("/start", 302) : next();
     }
     if (path === "/api/signout") { await leave(sid); return next(); }
     c.set("bearer", await sampleToken());
@@ -246,8 +246,8 @@ export function sampleRoutes(app: App) {
     return refuse(c);
   });
 
-  /** Is this browser looking at the sample, and is this Scout the demo? */
-  app.get("/api/sample", async (c) => c.json({ active: await isSampleSession(c), demo: DEMO, huntId: SAMPLE_HUNT, researched: sample.researched, about: sample.about }));
+  /** Is this browser looking at the sample? */
+  app.get("/api/sample", async (c) => c.json({ active: await isSampleSession(c), huntId: SAMPLE_HUNT, researched: sample.researched, about: sample.about }));
 
   const open = async (c: Context<any>) => {
     const sid = sidOf(c);
@@ -263,12 +263,6 @@ export function sampleRoutes(app: App) {
     if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin)) return c.json({ error: { message: "Not from Scout." } }, 403);
     const bad = await open(c);
     return bad ?? c.json({ ok: true, huntId: SAMPLE_HUNT });
-  });
-  /** `pnpm start` opens this link. Only in demo mode: elsewhere a link must not switch your browser. */
-  app.get("/api/sample/open", async (c) => {
-    if (!DEMO) return c.redirect("/start", 302);
-    const bad = await open(c);
-    return bad ?? c.redirect(`/app/companies?hunt=${SAMPLE_HUNT}`, 302);
   });
   app.post("/api/sample/leave", async (c) => {
     const sid = sidOf(c);

@@ -279,6 +279,9 @@ html.dark { --band: #141412; --rim: #8fd0ac; --rim-glow: color-mix(in srgb, #6fa
 @media (max-width: 900px) { .grid4, .grid3 { grid-template-columns: 1fr 1fr; } .start { grid-template-columns: 1fr !important; } .start-art { display: none; } }
 @media (max-width: 560px) { .grid4, .grid3 { grid-template-columns: 1fr; } .land-nav a.l { display: none; } }
 html.dark .fav { background: #f2f2ee; padding: 1px; }
+/* App logos that are a black glyph on nothing (ui/public/attio.svg) would vanish on a dark ground: draw them white.
+   The assets.withone.ai copies sit on their own light disc and read in both themes, so they are left alone. */
+html.dark img[src="/attio.svg"] { filter: invert(1); }
 .tabbar { display: none; }
 @media (max-width: 760px) {
   .shell { flex-direction: column; }

@@ -11,8 +11,9 @@ server. Everything lives in an embedded Postgres in `~/.scout`. A Forkable
 business: One Connect wired up in two routes, a keyless sample hunt, MIT.
 
 ## What is verified
-`pnpm start` (the keyless sample hunt in a throwaway home), `pnpm dev` (the
-full app), `pnpm typecheck`, `pnpm build`, `cd connect-broker && pnpm test`
+`pnpm start` (the keyless sample hunt in a throwaway home, prints and exits 0),
+`pnpm dev` (the full app; its start screen offers Continue with One and See a
+sample hunt first), `pnpm typecheck`, `pnpm build`, `cd connect-broker && pnpm test`
 (the broker, including workerd runtime tests), `pnpm scout --help` and
 `pnpm scout install <agent>` (the CLI and the MCP bridge, run from the repo).
 Sign-in in both routes was tested against a local fake
@@ -115,7 +116,7 @@ http on localhost).
 
 ## Ports and data
 - Server 52390 (the redirect URI is pinned to it), UI dev 5690, embedded
-  Postgres 55490, MCP at `/mcp` on 52390. The sample: 52399 and 55499.
+  Postgres 55490, MCP at `/mcp` on 52390. `pnpm start` (terminal only): 52399 and 55499.
 - `~/.scout`: `db/`, `pg.json` (the database password), `agents/` (one sign-in
   per AI app), `backups/`, `connect-seal.key` when there is no Keychain.
 - `SCOUT_HOME`, `SCOUT_PORT`, `SCOUT_PG_PORT`, `SCOUT_DATABASE_URL`,
@@ -124,7 +125,7 @@ http on localhost).
 
 ## Checks before a commit
 `pnpm typecheck`, `pnpm build`, `cd connect-broker && pnpm test`,
-`pnpm start` (the sample opens and the temp home is removed on Ctrl-C), and
+`pnpm start` (the sample loads, prints and exits 0, temp home removed), and
 `git diff --staged` read hunk by hunk. Grep the staged diff for `krish`,
 `withone.ai` addresses, `sk_live_`, `localhost:` changes and `TODO` before
 you commit.

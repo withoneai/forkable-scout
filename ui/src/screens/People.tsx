@@ -9,12 +9,14 @@ import { appLogo } from "../components/AppsDialog";
 import { PushDialog } from "../components/Dialogs";
 import { Popover } from "../components/Columns";
 import { PhoneCell } from "../components/Phone";
+import { SampleNote } from "../components/Sample";
 
 type Tab = "ready" | "all" | "careful" | "replied";
 const SOURCE: Record<string, string> = { apollo: "Apollo", hunter: "Hunter", "zero-bounce": "ZeroBounce" };
 
-export function Conversation({ p }: { p: Pick<Person, "thread_status" | "thread_at" | "thread_unread"> }) {
-  if (!p.thread_status) return <span className="faint">Not emailed</span>;
+/** `sample`: nothing is ever sent from the sample, so an empty conversation is a plain dash (the SampleNote says why). */
+export function Conversation({ p, sample = false }: { p: Pick<Person, "thread_status" | "thread_at" | "thread_unread">; sample?: boolean }) {
+  if (!p.thread_status) return <span className="faint">{sample ? "-" : "Not emailed"}</span>;
   if (p.thread_status === "replied") return <span className="status" style={{ fontWeight: p.thread_unread ? 600 : 400 }}><span className="dot" style={{ background: "var(--blue)" }} />Replied · {ago(p.thread_at ?? null)}</span>;
   if (p.thread_status === "drafted") return <span className="status" title="Send it from Gmail; Scout picks it up once it's sent"><span className="dot" style={{ background: "var(--amber)" }} />In your Gmail drafts</span>;
   if (p.thread_status === "bounced") return <span className="status"><span className="dot" style={{ background: "var(--red)" }} />Bounced</span>;
@@ -83,6 +85,7 @@ export function People() {
         </div>
       )}
       {running && run && <RunStrip run={run} onStop={refresh} />}
+      {people.length > 0 && <SampleNote me={me} then="to find them for your own hunt.">Emails, checks and phones are left empty on purpose, and nothing has been sent.</SampleNote>}
       <div className="table-wrap">
         {rows.length === 0 ? (
           <div className="empty" style={{ minHeight: 360 }}>
@@ -117,7 +120,7 @@ export function People() {
                 <div className="td" style={{ width: 240 }}>{p.email ? <span className="status" style={{ minWidth: 0 }}><span className="mono ellipsis" style={{ fontSize: 12 }}>{p.email}</span><button className="icon-btn" onClick={(e) => { e.stopPropagation(); void copy(p.email!, `Copied ${p.email}`); }} title="Copy"><IconCopy size={14} /></button></span> : <span className="faint">-</span>}</div>
                 <div className="td" style={{ width: 150 }}><CheckStatus p={p} sample={sample} /></div>
                 <div className="td" style={{ width: 160 }} onClick={(e) => e.stopPropagation()}><PhoneCell p={p} /></div>
-                <div className="td" style={{ width: 170 }}><Conversation p={p} /></div>
+                <div className="td" style={{ width: 170 }}><Conversation p={p} sample={sample} /></div>
                 <div className="td" style={{ width: 150 }}><CrmCell crm={p.crm} /></div>
                 <div className="td" style={{ width: 170 }}><span className="muted ellipsis" title={p.check_detail ?? ""}>{[SOURCE[p.email_source ?? ""] ?? p.email_source, ...(p.check_source ?? "").split(" + ").filter((s) => s && s !== p.email_source).map((s) => SOURCE[s] ?? s)].filter(Boolean).join(" · ") || "-"}</span></div>
                 <div className="td grow" style={{ width: 100 }}>{p.linkedin ? <a className="link-pill" href={p.linkedin.startsWith("http") ? p.linkedin : `https://${p.linkedin}`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>Profile</a> : <span className="faint">-</span>}</div>

@@ -1,8 +1,8 @@
 export interface Me { signedIn: boolean; user: { name: string | null; email: string | null; avatarUrl: string | null } | null; connect: { configured: boolean }; claude: boolean; claudeIssue?: string | null; ai?: { id: "claude" | "codex" | "gemini"; name: string }; mode?: string;
   /** One ended this browser's last sign-in (revoked, or 30 days unused): one plain line for the sign-in screen. */
   signInNote?: string | null;
-  /** The sample hunt (real companies from a dated hunt, read only): this browser is looking at it, whether this Scout is the keyless demo (`pnpm start`), and the day it was researched. */
-  sample?: { active: boolean; demo: boolean; huntId: string; researched?: string } }
+  /** The sample hunt (real companies from a dated hunt, read only): this browser is looking at it, and the day it was researched. */
+  sample?: { active: boolean; huntId: string; researched?: string } }
 export interface Hunt {
   id: string; name: string; prompt: string; countries: string[]; stages: string[]; employees_min: number | null; employees_max: number | null;
   must_haves: string[]; nice_to_haves: string[]; titles: string[]; leave_out: string[]; queries: string[]; max_companies: number;

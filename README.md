@@ -43,12 +43,14 @@ The preferred way to start is the Forkable CLI. It names your fork, fills in
 npm create forkable@latest scout
 ```
 
-Starting from this repo instead:
+Starting from this repo instead (Use this template, or a clone):
 
 ```
 pnpm install
-pnpm start
+pnpm dev
 ```
+
+Then open http://localhost:5690 and press **Continue with One**, or **See a sample hunt first**.
 
 <p align="center">
   <picture>
@@ -64,10 +66,10 @@ No account and no keys. Postgres comes with it.
 ```sh
 npm create forkable@latest scout   # or clone this repo
 cd scout && pnpm install
-pnpm start                         # opens a finished sample hunt at http://localhost:52399
+pnpm dev                           # then open http://localhost:5690
 ```
 
-You get the whole app on a finished hunt of real companies, researched on 9 December 2026: 25 AI assistants that people text, judged against three rules, every pass with the quote and the page it came from, and a Playbook. Its 21 people are founders and product leads named, with their titles, on their company's site or in its launch or press coverage. It holds no personal contact data: no emails or phones, and no invented people, drafts or replies. Nothing leaves your computer and the sample's home folder is deleted when you stop it. Already running Scout? Press **See a sample hunt first** on the start screen.
+Click **See a sample hunt first**. You get the whole app on a finished hunt of real companies, researched on 9 December 2026: 25 AI assistants that people text, judged against three rules, every pass with the quote and the page it came from, and a Playbook. Its 21 people are founders and product leads named, with their titles, on their company's site or in its launch or press coverage. It holds no personal contact data: no emails or phones, and no invented people, drafts or replies. Nothing is sent out. Prefer the terminal? `pnpm start` loads the same sample in a throwaway home, prints the top companies with their quotes, and exits 0.
 
 ## What it does
 
@@ -207,9 +209,14 @@ Then fill in `{{FOR}}` and `{{IN}}` in `local/profile.md`.
 
 ### 2. Try it with no keys
 
+The sample sends nothing out: no sign-in, no keys, read only.
+
 ```sh
-pnpm start   # the sample hunt at http://localhost:52399, in a throwaway home, deleted on exit
+pnpm start   # loads the sample hunt, prints the top companies with their quotes, exits 0
+pnpm dev     # the full app at http://localhost:5690, click "See a sample hunt first"
 ```
+
+`pnpm start` works in a throwaway home on its own ports, deleted on exit.
 
 ### 3. Sign in and connect your apps
 
@@ -291,7 +298,7 @@ Run it from the Scout folder with `pnpm scout` (`pnpm scout --help` lists everyt
 
 ```
 scout                                     start Scout (same as pnpm dev)
-scout demo                                the sample hunt (same as pnpm start), nothing sent out
+scout demo                                the sample hunt in the terminal (same as pnpm start), exits 0
 scout login                               sign the CLI in (your browser, Continue with One)
 scout hunts                               your hunts, with what each found
 scout hunt <id> [--all]                   companies, column values and people

@@ -2,7 +2,7 @@
 // scout: Scout's CLI and the MCP bridge for AI apps. It runs from your copy of the repo:
 //
 //   pnpm scout                    start Scout (same as pnpm dev) and open it
-//   pnpm scout demo               the sample hunt (same as pnpm start): no sign-in, no keys, nothing saved
+//   pnpm scout demo               the sample hunt in the terminal (same as pnpm start): no sign-in, no keys, exits 0
 //   pnpm scout login              sign the CLI in, in your browser
 //   pnpm scout hunts | hunt <id> | companies [words] | company <id> | people [words] | ask "..." | run <hunt>
 //   pnpm scout install <claude-code|codex|cursor|claude-desktop>
@@ -70,7 +70,7 @@ async function start() {
   run("pnpm", ["dev"]);
 }
 
-/** pnpm scout demo: the same as pnpm start (scripts/demo.mjs), the sample hunt on its own folder and ports. */
+/** pnpm scout demo: the same as pnpm start (scripts/demo.mjs): the sample hunt in the terminal, on its own folder and ports, exits 0. */
 function demo() {
   run(process.execPath, [resolve(root, "scripts/demo.mjs"), ...rest]);
 }
@@ -147,7 +147,7 @@ const HELP = `Scout ${VERSION}: find companies that fit, and the people to talk 
 Run it from your Scout folder with pnpm scout <command>.
 
   pnpm scout                          start Scout (same as pnpm dev)
-  pnpm scout demo                     the sample hunt (same as pnpm start): no sign-in, no keys
+  pnpm scout demo                     the sample hunt in the terminal (same as pnpm start), exits 0
   pnpm scout login                    sign the CLI in (your browser)
   pnpm scout hunts                    your hunts, with what each found
   pnpm scout hunt <id> [--all]        one hunt: companies, column values and people

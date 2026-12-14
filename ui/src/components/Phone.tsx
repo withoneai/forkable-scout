@@ -12,7 +12,7 @@ import { Spinner } from "./bits";
  * minutes; Scout checks back by itself and the number appears here.
  */
 export function PhoneCell({ p, compact = false }: { p: Person; compact?: boolean }) {
-  const { refresh, toast } = useStore();
+  const { me, refresh, toast } = useStore();
   const [ask, setAsk] = useState<DOMRect | null>(null);
   const [busy, setBusy] = useState(false);
   const first = p.first_name || "this person";
@@ -24,6 +24,8 @@ export function PhoneCell({ p, compact = false }: { p: Person; compact?: boolean
       </span>
     );
   }
+  // The sample looks no numbers up: a plain dash, and the screen's SampleNote says why.
+  if (me?.sample?.active) return <span className="faint">-</span>;
   if (p.phone_status === "finding" || busy) return <span className="status faint"><Spinner size={12} />Finding…</span>;
   const go = async () => {
     setAsk(null); setBusy(true);
