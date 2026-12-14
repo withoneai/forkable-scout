@@ -94,7 +94,7 @@ export function Shell() {
           </div>
         </div>
 
-        {!sample && readyDone < 3 && (
+        {!sample && (readyDone < 3 || !hunts.length) && (
           <div className="nav-section">
             {item("/app/get-ready", <IconChecklist size={16} stroke={1.8} />, "Get ready", <span className="nav-count tabular">{readyDone} of 3</span>)}
           </div>

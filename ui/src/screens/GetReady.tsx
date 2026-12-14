@@ -1,4 +1,5 @@
-// Get ready: the first screen after signing in, until the apps that do the work are connected.
+// Get ready: the first screen after signing in, until the apps that do the work are connected and
+// the first hunt exists.
 // Three steps (signed in, apps, your AI), then "Who do you want to find?". Statuses come from the
 // real connections list (/sources) and the AI check (/ai); "Connect in One" is the same flow as
 // "Connect the rest" in Your apps.
@@ -40,7 +41,11 @@ export function Home() {
   const [to, setTo] = useState<string | null>(me?.sample?.active ? "companies" : null);
   useEffect(() => {
     if (to) return;
-    void api<Sources>("/sources").then((s) => setTo(missingJobs(s).length ? "get-ready" : "companies")).catch(() => setTo("companies"));
+    // Get ready until the apps that do the work are connected AND the first hunt exists: someone whose
+    // apps are already on One still starts here, with every step ticked and the hunt box ready.
+    void Promise.all([api<Sources>("/sources"), api<{ hunts: unknown[] }>("/hunts")])
+      .then(([s, h]) => setTo(missingJobs(s).length || !h.hunts.length ? "get-ready" : "companies"))
+      .catch(() => setTo("companies"));
   }, []);
   if (!to) return <div className="empty"><Spinner size={18} /></div>;
   return <Navigate to={`/app/${to}${location.search}`} replace />;
