@@ -489,7 +489,7 @@ function Row({ c, cols, whyShown, on, toggle, open, selected, leftOut, filling, 
       <div className="td check" onClick={(e) => { e.stopPropagation(); toggle(); }}><Check on={on} /></div>
       <div className="td sticky" style={{ width: 210 }}><CompanyChip domain={c.domain} name={c.name} />
         {c.also?.length ? <span className="also" title={`Also in ${c.also.map((a) => `${a.hunt} (${a.stage === "new" ? a.status.replace("_", " ") : a.stage})`).join(", ")}`}>Also in {c.also.length}</span> : null}
-        {c.thread && <span className={`also ${c.thread.status === "replied" ? "replied" : ""}`} title={c.thread.status === "replied" ? "They replied" : "Emailed"}><IconMail size={10} />{c.thread.status === "replied" ? "Replied" : "Emailed"}</span>}</div>
+        {c.thread && <ThreadTag status={c.thread.status} />}</div>
       {cols.map((col) => col.kind === "why"
         ? [<div key="plus" className="td plus" />, <div key={col.key} className="td grow" style={{ width: col.width }}>{cell(col)}</div>]
         : <div key={col.key} className={`td ${col.kind === "custom" ? "editable" : ""}`} style={{ width: col.width }}
@@ -499,4 +499,16 @@ function Row({ c, cols, whyShown, on, toggle, open, selected, leftOut, filling, 
       {!whyShown && <div className="td grow" />}
     </div>
   );
+}
+
+/** The company's latest email, in one small tag: in Gmail drafts (not sent yet), emailed, replied or bounced. */
+const THREAD_TAG = {
+  drafted: { label: "In drafts", title: "Saved to your Gmail drafts, not sent yet. Scout picks it up once you send it from Gmail.", cls: "" },
+  sent: { label: "Emailed", title: "Emailed", cls: "" },
+  replied: { label: "Replied", title: "They replied", cls: "replied" },
+  bounced: { label: "Bounced", title: "The email bounced", cls: "" },
+} as const;
+function ThreadTag({ status }: { status: keyof typeof THREAD_TAG }) {
+  const t = THREAD_TAG[status] ?? THREAD_TAG.sent;
+  return <span className={`also ${t.cls}`} title={t.title}><IconMail size={10} />{t.label}</span>;
 }
