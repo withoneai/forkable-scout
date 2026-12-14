@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // pnpm start: open Scout. It starts the server and the app (the same as pnpm dev, with their lines
-// kept in a log instead of this terminal), then opens http://localhost:5690, where you Continue with
-// One or open the sample hunt first. Ctrl+C stops it.
+// kept in a log instead of this terminal), then opens http://localhost:5690/start, where you Continue
+// with One or open the sample hunt first. Ctrl+C stops it.
 // FORKABLE_CREATE=1 (what `npm create forkable` runs) or --check: the one-line keyless check instead
 // (scripts/demo.mjs), which exits.
 import { spawn } from "node:child_process";
@@ -20,7 +20,7 @@ if (process.env.FORKABLE_CREATE === "1" || process.argv.includes("--check")) {
   const open = () => {
     if (process.env.SCOUT_NO_OPEN) return;
     const c = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
-    const a = process.platform === "win32" ? ["/c", "start", "", ui] : [ui];
+    const a = process.platform === "win32" ? ["/c", "start", "", `${ui}/start`] : [`${ui}/start`];
     try { spawn(c, a, { stdio: "ignore", detached: true }).unref(); } catch { /* the link is printed */ }
   };
   if (await up(api)) {
