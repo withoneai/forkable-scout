@@ -113,6 +113,12 @@ http on localhost).
   bridge AI apps run by its absolute path in this repo. Scout is not on npm:
   people get it with `npm create forkable@latest scout` or a clone.
 
+## Setup
+Node 22.12 or later, pnpm 10 (no pnpm yet: `npm install -g pnpm`; do not
+tell people to run `corepack enable`, newer Node no longer ships Corepack) and
+one signed-in AI CLI (Claude Code, Codex or Gemini). Then `pnpm install`,
+`pnpm start`.
+
 ## Ports and data
 - Server 52390 (the redirect URI is pinned to it), UI dev 5690, embedded
   Postgres 55490, MCP at `/mcp` on 52390. `pnpm start --check` (the one-line keyless check): 52399 and 55499.

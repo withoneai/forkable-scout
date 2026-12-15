@@ -186,7 +186,7 @@ If an app refuses for a lasting reason (no API on your plan, out of credits, out
 ### Requirements
 
 - **Node** 22.12 or later. `pnpm connect` (your own Connect app, step 3) needs the One CLI's range: 22.23.4 or later on Node 22, 24.22.1 or later on Node 24, or 26.12.1 or later. It checks before it starts.
-- **pnpm 10.**
+- **pnpm 10.** No pnpm yet? `npm install -g pnpm` (or `brew install pnpm`).
 - **One AI on this computer, signed in:** Claude Code (`claude`), Codex (`codex login`) or Gemini CLI (`gemini`). It reads the sites and judges fit on your own plan.
 - Nothing else. Postgres comes with it, in `~/.scout`.
 
@@ -202,6 +202,7 @@ Or start from this repo (Use this template, or a clone):
 
 ```sh
 git clone https://github.com/withoneai/forkable-scout my-scout && cd my-scout
+npm install -g pnpm   # only if you don't have pnpm yet
 pnpm install
 ```
 
